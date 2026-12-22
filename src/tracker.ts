@@ -26,6 +26,7 @@ export type TrackerEvent =
 const dist = (a: Vec, b: Vec) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 const SEEN = 0.25; // lowest confidence for a new dart
+const WEAK = 0.13; // a new dart the detector is unsure of: counts if the picture changed there and it stays
 const FAINT = 0.12; // enough to say a dart we know about is still there
 const EXTRA = 0.45; // a second dart arriving in the same instant
 const STRONG = 0.6; // enough without any change in the picture
@@ -34,6 +35,8 @@ const DUPLICATE = 12; // mm: too close to be a second dart without its own throw
 const NUDGE = 25; // mm: how far a dart may be knocked by another
 const CONFIRM = 4; // frames, one of each framing
 const CONFIRM_UNCHANGED = 8;
+const CONFIRM_WEAK = 8;
+const EARLIER = 3; // frames: long enough before another dart to be a throw of its own
 const CLEAR = 4;
 const CLEAR_UNBLOCKED = 12;
 const LEFTOVER = 0.45; // weaker sightings, away from the turn's darts, do not keep the board from being clear
@@ -44,6 +47,8 @@ const ZERO_TURN_BLOCK = 1500;
 
 interface Candidate {
   pos: Vec;
+  /** Frame it was first seen in. */
+  since: number;
   hits: number;
   misses: number;
   confidence: number;
@@ -67,6 +72,12 @@ export class Tracker {
   private clearSince: number | null = null;
   /** Things that look like darts but were there when the turn began. */
   private fixtures: Vec[] = [];
+  private frame = 0;
+  /** Every spot where a dart was suspected this turn. */
+  private spots: { pos: Vec; frames: number; changed: number; confidence: number }[] = [];
+  private turnFrames = 0;
+  /** For the logs, when a turn ends short: [x, y, frames seen, of which changed, average confidence %]. */
+  lastTurn: { frames: number; spots: number[][] } = { frames: 0, spots: [] };
   /** Darts that could be seen before the view was blocked; others prove nothing by their absence. */
   private inView: boolean[] = [];
 
@@ -134,6 +145,8 @@ export class Tracker {
       return [];
     }
     this.blockRun = 0;
+    this.frame++;
+    if (this.state === "armed") this.remember(f.darts);
     if (!f.still) return [];
     const darts = f.darts.filter((s) =>
       (Math.hypot(...s.pos) <= OFF_BOARD || s.confidence >= EXTRA) &&
@@ -176,20 +189,41 @@ export class Tracker {
       else return [];
     }
 
-    this.inView = known;
+    this.inView = this.darts.map((d) => darts.some((s) => s.confidence >= SEEN && dist(s.pos, d) < DUPLICATE));
     return this.findNewDarts(darts);
   }
 
   /** The darts are out. If the board is plainly empty the next turn starts at once, as the next dart may come quickly. */
   private collected(f: TrackerFrame): TrackerEvent[] {
     const clear = this.emptyRun >= CLEAR;
+    this.lastTurn = {
+      frames: this.turnFrames,
+      spots: [...this.spots].sort((a, b) => b.frames - a.frames).slice(0, 10).map((s) =>
+        [Math.round(s.pos[0]), Math.round(s.pos[1]), s.frames, s.changed, Math.round(s.confidence * 100)]),
+    };
     this.finishTurn(false);
     if (!clear) return [{ type: "collected" }];
     this.startTurn(f);
     return [{ type: "collected" }, { type: "ready" }];
   }
 
+  private remember(sightings: DartSighting[]): void {
+    this.turnFrames++;
+    for (const s of sightings) {
+      const spot = this.spots.find((x) => dist(x.pos, s.pos) < SAME);
+      if (!spot) {
+        this.spots.push({ pos: s.pos, frames: 1, changed: +s.changed, confidence: s.confidence });
+        continue;
+      }
+      spot.frames++;
+      spot.changed += +s.changed;
+      spot.confidence += (s.confidence - spot.confidence) / spot.frames;
+    }
+  }
+
   private startTurn(f: TrackerFrame): void {
+    this.spots = [];
+    this.turnFrames = 0;
     this.fixtures = f.darts.map((s) => s.pos);
     this.clearSince = null;
     this.state = "armed";
@@ -212,7 +246,7 @@ export class Tracker {
       usedDart.add(i);
       usedSighting.add(j);
     }
-    const fresh = sightings.filter((s, j) => !usedSighting.has(j) && s.confidence >= SEEN);
+    const fresh = sightings.filter((s, j) => !usedSighting.has(j) && s.confidence >= (s.changed || this.candidates.some((c) => c.changed && dist(c.pos, s.pos) < SAME) ? WEAK : SEEN));
 
     // Follow each unexplained sighting over several frames.
     const matched = new Set<Candidate>();
@@ -228,7 +262,7 @@ export class Tracker {
         near.changed ||= s.changed;
         matched.add(near);
       } else {
-        const c = { pos: s.pos, hits: 1, misses: 0, confidence: s.confidence, changed: s.changed };
+        const c = { pos: s.pos, since: this.frame, hits: 1, misses: 0, confidence: s.confidence, changed: s.changed };
         this.candidates.push(c);
         matched.add(c);
       }
@@ -238,17 +272,21 @@ export class Tracker {
 
     const believable = (c: Candidate) =>
       c.changed
-        ? c.hits >= CONFIRM
+        ? c.hits >= (c.confidence >= SEEN ? CONFIRM : CONFIRM_WEAK)
         : !this.manual && c.hits >= CONFIRM_UNCHANGED && c.confidence >= STRONG &&
           this.darts.every((d) => dist(d, c.pos) > DUPLICATE);
     if (!this.candidates.some(believable)) return [];
 
     // Something landed. Settle everything that appeared with it in one go.
+    const landed = this.candidates.filter(believable).sort((a, b) => b.confidence - a.confidence)[0];
     let arrivals = this.candidates
       .filter((c) => believable(c) || (c.changed && c.hits >= 2))
-      .sort((a, b) => b.confidence - a.confidence);
-    // Another dart may have only just landed, and will not look new once this one is counted.
-    this.candidates = this.candidates.filter((c) => c.changed && c.hits === 1 && c.misses === 0);
+      .sort((a, b) => +(b === landed) - +(a === landed) || b.confidence - a.confidence);
+    // Keep following a dart that has only just landed, as it will not look new once this
+    // one is counted, and one that was there well before and is slow to be confirmed.
+    this.candidates = this.candidates.filter((c) => c.changed && !believable(c) && (
+      (c.hits === 1 && c.misses === 0 && c.confidence >= SEEN) ||
+      (c.confidence < EXTRA && c.hits >= 2 && landed.since - c.since >= EARLIER && dist(c.pos, landed.pos) >= DUPLICATE)));
 
     // A throw adds one dart, so if there are more new positions than that and a
     // known dart has vanished, it was knocked rather than thrown again.

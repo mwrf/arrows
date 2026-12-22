@@ -160,3 +160,31 @@ test("a short turn also stops waiting for something that never goes away", () =>
   block(); frames(30, [stuck]);
   expect(take()).toEqual(["collected", "ready"]);
 });
+
+// Real third darts that were left out: seen at 24, 32 and 50%.
+test("a dart the detector is unsure of counts if it stays", () => {
+  frames(5, [A]); frames(5, [A, B]); take();
+  frames(7, [A, B, at(-46, -85, 0.2)]);
+  expect(take()).toEqual([]);
+  frames(3, [A, B, at(-46, -85, 0.2)]);
+  expect(take()).toEqual(["dart -46,-85"]);
+});
+
+test("an unsure dart is not lost when the next one lands", () => {
+  const weak = (changed = true) => at(-46, -85, 0.2, changed);
+  frames(3, [weak()]); frames(4, [weak(), B]);
+  frames(8, [weak(false), at(60, 60, 0.8, false)]);
+  expect(take()).toEqual(["dart 60,60", "dart -46,-85"]);
+});
+
+test("a weak second sighting of a dart, on its flight, does not count", () => {
+  const flight = (changed: boolean) => at(40, -60, 0.22, changed);
+  frames(4, [A, flight(true)]);
+  frames(40, [at(10, -100, 0.8, false), flight(false)]);
+  expect(take()).toEqual(["dart 10,-100"]);
+});
+
+test("a weak sighting where nothing changed does not count", () => {
+  frames(40, [at(-46, -85, 0.22, false)]);
+  expect(take()).toEqual([]);
+});

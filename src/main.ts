@@ -355,7 +355,7 @@ function onEvent(e: TrackerEvent) {
       voice.say(g.outcome === "win" ? `Game shot, ${g.config.players[g.turn.player]}` : g.outcome === "bust" ? "Bust" : String(g.turnTotal));
     }
   } else if (e.type === "collected") {
-    log("collected", { darts: g.turn.darts.map(label) });
+    log("collected", { darts: g.turn.darts.map(label), ...vision.tracker.lastTurn });
     if (g.winner !== null) return;
     voice.say(g.turnTotal ? String(g.turnTotal) : "No score");
     g.endTurn();
