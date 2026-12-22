@@ -90,3 +90,26 @@ export function findHomography(from: Vec[], to: Vec[], tolerance = 5): Mat3 | nu
   }
   return best;
 }
+
+const MOST_SQUASHED = 0.4; // a board seen from 65 degrees to the side
+
+/**
+ * Best scale, turn and skew taking `from` to `to`, without perspective. Null if
+ * a round board would come out mirrored or implausibly flat.
+ */
+export function fitAffine(from: Vec[], to: Vec[]): Mat3 | null {
+  const sum = (f: (i: number) => number) => from.reduce((s, _, i) => s + f(i), 0);
+  const normal = [
+    [sum((i) => from[i][0] ** 2), sum((i) => from[i][0] * from[i][1]), sum((i) => from[i][0])],
+    [sum((i) => from[i][0] * from[i][1]), sum((i) => from[i][1] ** 2), sum((i) => from[i][1])],
+    [sum((i) => from[i][0]), sum((i) => from[i][1]), from.length]];
+  const row = (k: 0 | 1) => solve(normal,
+    [sum((i) => from[i][0] * to[i][k]), sum((i) => from[i][1] * to[i][k]), sum((i) => to[i][k])]);
+  const x = row(0), y = row(1);
+  if (!x || !y) return null;
+  // Longest and shortest radius of the ellipse a circle becomes.
+  const det = x[0] * y[1] - x[1] * y[0];
+  const squares = x[0] ** 2 + x[1] ** 2 + y[0] ** 2 + y[1] ** 2;
+  const long = Math.sqrt((squares + Math.sqrt(Math.max(0, squares ** 2 - 4 * det ** 2))) / 2);
+  return det > 0 && det / long ** 2 > MOST_SQUASHED ? [...x, ...y, 0, 0, 1] : null;
+}

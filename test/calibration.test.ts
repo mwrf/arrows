@@ -31,3 +31,33 @@ test("finds the board, and finds it again after the phone is bumped", () => {
     expect(Math.hypot(x - 30, y + 60)).toBeLessThan(0.5);
   }
 });
+
+// What a real phone reported: the board square on, 780 px wide, with two landmarks too faint to see from afar.
+const real: Mat3 = [1.72, 0.02, 465, -0.02, 1.76, 945, 0.00005, 0.0001, 1];
+const NAMES = new Map([[0, 0.63], [2, 0.5], [3, 0.86], [6, 0.89], [5, 0.2], [1, 0.15]]);
+
+function watch(v: Vision, frames: number, hidden: number[] = []) {
+  let seed = 7;
+  const jitter = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 5;
+  for (let i = 0; i < frames; i++) {
+    const crop = v.nextCrop(1080, 1920), view_ = v.view(1080, 1920);
+    const detections = [...LANDMARKS].filter(([cls]) => !hidden.includes(cls) && 780 / crop.size > 0.6)
+      .map(([cls, p]) => ({ cls, confidence: NAMES.get(cls)!, pos: apply(real, p).map((c) => c + jitter()) as [number, number] }))
+      .filter((_, j) => (i + j) % 5 !== 0); // each one drops out now and then
+    v.observe({ time: 1000 + i * 200, crop, detections, grid }, view_);
+  }
+  const [x, y] = v.calibration.toBoard ? apply(v.calibration.toBoard, apply(real, [0, 100])) : [99, 99];
+  return Math.hypot(x, y - 100);
+}
+
+test("copes with faint landmarks that come and go", () => {
+  const v = new Vision();
+  expect(watch(v, 60)).toBeLessThan(2.5);
+  expect(["watching", "blocked"]).toContain(v.status);
+});
+
+test("makes do with four landmarks when the others never show", () => {
+  const v = new Vision();
+  watch(v, 120, [5, 1]);
+  expect(["watching", "blocked"]).toContain(v.status);
+});

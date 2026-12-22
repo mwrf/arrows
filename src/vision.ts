@@ -28,7 +28,9 @@ const CHANGE_RADIUS = 0.03; // of the crop, about 14 mm
 const FRAMINGS = [1, 1.12, 0.96, 1.2];
 const FIND_FRAMES = 4;
 const MEASURE_FRAMES = 8;
-const MEASURE_TRIES = 30; // frames, not time, because some phones manage only one a second
+// In frames, not time, because some phones manage only one a second.
+const MEASURE_SETTLE = 24; // then make do with four landmarks
+const MEASURE_TRIES = 40;
 
 /**
  * Where to look for the board: [size, x, y] as fractions of the picture, with
@@ -55,6 +57,7 @@ export class Vision {
   private frame = 0;
   private place = 0;
   private tries = 0;
+  private stuck = 0;
   /** Landmarks in the latest picture, out of six, to show while aiming. */
   landmarksSeen = 0;
 
@@ -78,6 +81,19 @@ export class Vision {
       : this.calibration.boardCrop(width, height);
   }
 
+  private startMeasuring(time: number): void {
+    this.calibration.restart();
+    this.status = "measuring";
+    this.tries = 0;
+    this.lastSeen = time;
+    this.lookWide = false;
+  }
+
+  /** Measuring is taking longer than it should. */
+  get unsure(): boolean {
+    return this.status === "measuring" && this.tries > MEASURE_FRAMES + 2;
+  }
+
   observe(o: Observation, view: Crop): TrackerEvent[] {
     this.frame++;
     if (!this.lastSeen) this.lastSeen = o.time;
@@ -85,29 +101,33 @@ export class Vision {
     this.landmarksSeen = clear(landmarks).length;
     // Stay where the board shows up until it is confirmed; otherwise look elsewhere.
     const found = this.landmarksSeen >= ENOUGH;
-    if ((this.status === "searching" || this.lookWide) && !found) this.place = (this.place + 1) % PLACES.length;
+    if (this.status === "searching" || this.lookWide) {
+      this.stuck = found ? this.stuck + 1 : 0;
+      if (!found || this.stuck > 3 * FIND_FRAMES) {
+        this.place = (this.place + 1) % PLACES.length;
+        this.stuck = 0;
+      }
+    }
 
     if (this.status === "searching" || this.status === "measuring") {
-      // First find the board in the wide view, then measure it precisely close up.
-      if (this.calibration.update(landmarks, o.crop, this.status === "searching" ? FIND_FRAMES : MEASURE_FRAMES, true)) {
-        this.status = this.status === "searching" ? "measuring" : "watching";
-        this.tries = 0;
+      // First place the board roughly, then measure it precisely close up.
+      if (this.status === "searching") {
+        if (this.calibration.locate(landmarks, o.crop, FIND_FRAMES)) this.startMeasuring(o.time);
+      } else if (this.calibration.measure(landmarks, o.crop, MEASURE_FRAMES, ++this.tries >= MEASURE_SETTLE)) {
+        this.status = "watching";
         this.lastSeen = o.time;
-        this.lookWide = false;
-      } else if (this.status === "measuring" && ++this.tries > MEASURE_TRIES) {
+      } else if (this.tries > MEASURE_TRIES) {
+        this.calibration.restart();
         this.status = "searching";
       }
       return [];
     }
 
     const visible = this.calibration.visible(landmarks, o.crop);
-    if (visible >= 4) this.lastSeen = o.time;
+    if (visible) this.lastSeen = o.time;
     const lost = o.time - this.lastSeen > LOST_AFTER;
-    if (visible < 4 && this.calibration.update(landmarks, o.crop, FIND_FRAMES)) {
-      this.status = "measuring"; // the phone or board moved
-      this.tries = 0;
-      this.lastSeen = o.time;
-      this.lookWide = false;
+    if (!visible && this.calibration.relocate(landmarks, o.crop, FIND_FRAMES, this.lookWide ? ENOUGH : 4)) {
+      this.startMeasuring(o.time);
       return [];
     }
     // Alternate in runs long enough for a new position to be confirmed.
@@ -120,7 +140,7 @@ export class Vision {
     }
     this.scene.update(o.grid);
     const still = this.scene.motion < STILL;
-    const blocked = visible < 4 || (this.scene.changed > BUSY && !still);
+    const blocked = !visible || (this.scene.changed > BUSY && !still);
     this.status = blocked ? "blocked" : "watching";
 
     // A lasting change with the board in plain sight is the lighting.

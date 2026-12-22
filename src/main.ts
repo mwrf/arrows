@@ -125,6 +125,7 @@ async function begin() {
         log("look", {
           status: vision.status, frames, msPerFrame: Math.round(spent / frames),
           brightness: Math.round(found.grid.reduce((s, v) => s + v, 0) / found.grid.length),
+          missing: vision.status === "measuring" ? vision.calibration.missing().map((c) => MARKERS[c]) : undefined,
           area: [crop.x, crop.y, crop.size].map(Math.round),
           // [number beside the marker or "dart", confidence %, x, y]
           sees: seen.slice(0, 12).map((d) => [MARKERS[d.cls], Math.round(d.confidence * 100), ...d.pos.map(Math.round)]),
@@ -231,7 +232,9 @@ function updateAim() {
   lookingSince = vision.status === "searching" && loading >= 1 ? lookingSince || Date.now() : 0;
   const slow = lookingSince && Date.now() - lookingSince > SLOW_SEARCH;
   const p = $(".aim p")!;
-  const help = slow ? `${SLOW_HELP} Last look: ${vision.landmarksSeen} of 6 board markers, 4 needed.` : AIM_HELP;
+  const missing = vision.status === "measuring" ? vision.calibration.missing().map((c) => MARKERS[c]) : [];
+  const help = vision.unsure && missing.length ? `Cannot make out the edge of the board near ${missing.join(" and ")}. Check for glare, shadow or something in the way.`
+    : slow ? `${SLOW_HELP} Last look: ${vision.landmarksSeen} of 6 board markers, 3 needed to start.` : AIM_HELP;
   if (p.textContent !== help) p.textContent = help;
 }
 
