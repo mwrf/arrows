@@ -77,9 +77,7 @@ test("a ghost where nothing changed is ignored unless strong and lasting", () =>
 test("collecting early ends the turn", () => {
   frames(5, [A]); take();
   block(); frames(4, []);
-  expect(take()).toEqual(["collected"]);
-  frames(4, []);
-  expect(take()).toEqual(["ready"]);
+  expect(take()).toEqual(["collected", "ready"]);
 });
 
 test("walking past mid-turn does not end it", () => {
@@ -92,7 +90,7 @@ test("three misses count when the player walks up, but a passing shadow does not
   frames(5, []); block(2); frames(6, []);
   expect(take()).toEqual([]);
   frames(25, []); block(8); frames(4, []);
-  expect(take()).toEqual(["collected"]);
+  expect(take()).toEqual(["collected", "ready"]);
 });
 
 test("a dart entered by hand is not found again", () => {
@@ -147,4 +145,18 @@ test("a dart landing just as another is counted is not forgotten", () => {
   frames(1, [A, at(60, 60, 0.5)]); // counts A, and the picture is compared with this one from now on
   frames(6, [at(A.pos[0], A.pos[1], 0.9, false), at(60, 60, 0.5, false)]);
   expect(take()).toHaveLength(2);
+});
+
+test("the next player can throw as soon as the darts are out", () => {
+  frames(5, [A]); take();
+  block(); frames(4, []);
+  frames(5, [B]); frames(5, [B, C]);
+  expect(take()).toEqual(["collected", "ready", "dart 60,60", "dart -80,20"]);
+});
+
+test("a short turn also stops waiting for something that never goes away", () => {
+  const stuck = at(40, 100, 0.8, false);
+  frames(5, [A]); take();
+  block(); frames(30, [stuck]);
+  expect(take()).toEqual(["collected", "ready"]);
 });

@@ -147,18 +147,11 @@ export class Tracker {
     if (this.state === "clearing") {
       const enough = this.needBlock && !this.walkedUp ? CLEAR_UNBLOCKED : CLEAR;
       // Whatever is still seen long after this turn's darts were taken out is not one of them.
-      if (known.includes(true) || !this.walkedUp) this.clearSince = null;
+      if (known.includes(true) || (this.needBlock && !this.walkedUp)) this.clearSince = null;
       else this.clearSince ??= f.time;
       const waited = this.clearSince !== null && f.time - this.clearSince >= GIVE_UP_CLEAR;
       if (this.emptyRun < enough && !waited) return [];
-      this.fixtures = f.darts.map((s) => s.pos);
-      this.clearSince = null;
-      this.state = "armed";
-      this.darts = [];
-      this.walkedUp = null;
-      this.manual = false;
-      this.turnStart = f.time;
-      this.clearRuns();
+      this.startTurn(f);
       return [{ type: "ready" }];
     }
 
@@ -169,8 +162,7 @@ export class Tracker {
         this.goneRun = allThere ? 0 : this.goneRun + 1;
         this.presentRun = allThere ? this.presentRun + 1 : 0;
         if (this.goneRun >= CLEAR) {
-          this.finishTurn(false);
-          return [{ type: "collected" }];
+          return this.collected(f);
         }
         if (this.presentRun >= CONFIRM) this.walkedUp = null; // just passing by
         return [];
@@ -178,8 +170,7 @@ export class Tracker {
       if (this.emptyRun >= CLEAR) {
         this.walkedUp = null;
         if (this.manual || (length >= ZERO_TURN_BLOCK && start - this.turnStart >= ZERO_TURN_AGE)) {
-          this.finishTurn(false);
-          return [{ type: "collected" }];
+          return this.collected(f);
         }
       } else if (!empty) this.walkedUp = null;
       else return [];
@@ -187,6 +178,26 @@ export class Tracker {
 
     this.inView = known;
     return this.findNewDarts(darts);
+  }
+
+  /** The darts are out. If the board is plainly empty the next turn starts at once, as the next dart may come quickly. */
+  private collected(f: TrackerFrame): TrackerEvent[] {
+    const clear = this.emptyRun >= CLEAR;
+    this.finishTurn(false);
+    if (!clear) return [{ type: "collected" }];
+    this.startTurn(f);
+    return [{ type: "collected" }, { type: "ready" }];
+  }
+
+  private startTurn(f: TrackerFrame): void {
+    this.fixtures = f.darts.map((s) => s.pos);
+    this.clearSince = null;
+    this.state = "armed";
+    this.darts = [];
+    this.walkedUp = null;
+    this.manual = false;
+    this.turnStart = f.time;
+    this.clearRuns();
   }
 
   private findNewDarts(sightings: DartSighting[]): TrackerEvent[] {
