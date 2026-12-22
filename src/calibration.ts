@@ -1,5 +1,5 @@
 import { BOARD_RADIUS, LANDMARKS, type Vec } from "./board";
-import { apply, findHomography, fitAffine, invert, type Mat3 } from "./homography";
+import { apply, findHomography, fitAffine, invert, type Mat3, worstError } from "./homography";
 
 export interface Landmark { cls: number; pos: Vec; confidence: number }
 export interface Crop { x: number; y: number; size: number }
@@ -8,6 +8,7 @@ export const ENOUGH = 3; // clear landmarks needed to place the board roughly
 const CLEAR = 0.35;
 const FAINT = 0.12; // enough when the landmark is just where it should be
 const STEADY = 0.012; // fraction of the crop a landmark may wander
+const AGREE = 3; // mm
 const EXPECTED = 0.07; // fraction of the crop: how far off the rough position may be
 
 /** The landmarks seen well enough to trust without knowing where the board is. */
@@ -56,7 +57,7 @@ export class Calibration {
       this.history = [];
       return false;
     }
-    if (previous && [...seen].some(([cls, p]) => moved(p, previous.get(cls), crop))) this.history = [];
+    if (previous && [...seen].filter(([cls, p]) => moved(p, previous.get(cls), crop)).length * 2 > seen.size) this.history = [];
     this.history.push(seen);
     if (this.history.length < frames) return false;
     const mean = this.average(frames / 2);
@@ -90,19 +91,55 @@ export class Calibration {
     const compared = [...seen].filter(([cls]) => this.lastSeen(cls));
     const shifted = compared.filter(([cls, p]) => moved(p, this.lastSeen(cls), crop));
     if (shifted.length * 2 > compared.length) this.history = []; // everything moved: start again
-    else shifted.forEach(([cls]) => seen.delete(cls)); // one stray
     this.history.push(seen);
     if (this.history.length < frames) return false;
 
-    const mean = this.average(3);
-    if (mean.size < (settle ? 4 : 5)) return false;
-    const m = findHomography([...mean.values()], [...mean.keys()].map((c) => LANDMARKS.get(c)!));
-    if (!m) return false;
+    const best = this.agreeing(settle ? 4 : 5, crop);
+    if (!best) return false;
+    const mean = best.points, m = best.m;
     this.history = [];
     this.used = mean.size;
     this.toBoard = m;
     this.toCamera = invert(m);
     return true;
+  }
+
+  /**
+   * A landmark is sometimes taken for the other corner of its segment, so it can
+   * show up in two places. Tries each place it was often seen, and keeps the
+   * largest set of landmarks that fits a real board.
+   */
+  private agreeing(atLeast: number, crop: Crop): { points: Map<number, Vec>; m: Mat3 } | null {
+    const places = [...LANDMARKS.keys()].map((cls) => {
+      const groups: { sum: Vec; n: number }[] = [];
+      for (const h of this.history) {
+        const p = h.get(cls);
+        if (!p) continue;
+        const g = groups.find((g) => !moved(p, [g.sum[0] / g.n, g.sum[1] / g.n], crop));
+        if (g) { g.sum[0] += p[0]; g.sum[1] += p[1]; g.n++; }
+        else groups.push({ sum: [...p], n: 1 });
+      }
+      return { cls, options: groups.filter((g) => g.n >= 3).sort((x, y) => y.n - x.n).slice(0, 2) };
+    });
+    let best: { points: Map<number, Vec>; m: Mat3; error: number } | null = null;
+    const attempt = (i: number, points: Map<number, Vec>) => {
+      if (points.size + places.length - i < Math.max(atLeast, best?.points.size ?? 0)) return;
+      if (i < places.length) {
+        for (const o of places[i].options)
+          attempt(i + 1, new Map(points).set(places[i].cls, [o.sum[0] / o.n, o.sum[1] / o.n]));
+        return attempt(i + 1, points);
+      }
+      const camera = [...points.values()], board = [...points.keys()].map((c) => LANDMARKS.get(c)!);
+      const m = findHomography(camera, board, AGREE);
+      if (!m) return;
+      // Four landmarks always fit exactly, so judge those by how little perspective they need.
+      const flat = points.size === 4 ? fitAffine(camera, board) : m;
+      if (!flat) return;
+      const error = worstError(flat, camera, board);
+      if (!best || points.size > best.points.size || error < best.error) best = { points, m, error };
+    };
+    attempt(0, new Map());
+    return best;
   }
 
   private lastSeen(cls: number): Vec | undefined {

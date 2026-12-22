@@ -123,7 +123,7 @@ async function begin() {
       if (before !== vision.status) log("status", { from: before, to: vision.status });
       if (performance.now() - reported > (screen === "aim" ? 3000 : 15000)) {
         log("look", {
-          status: vision.status, frames, msPerFrame: Math.round(spent / frames),
+          status: vision.status, waiting: vision.tracker.waitingForClear, counted: vision.tracker.count, frames, msPerFrame: Math.round(spent / frames),
           brightness: Math.round(found.grid.reduce((s, v) => s + v, 0) / found.grid.length),
           missing: vision.status === "measuring" ? vision.calibration.missing().map((c) => MARKERS[c]) : undefined,
           area: [crop.x, crop.y, crop.size].map(Math.round),

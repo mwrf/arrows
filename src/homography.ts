@@ -65,7 +65,7 @@ function fit(from: Vec[], to: Vec[]): Mat3 | null {
   return h && multiply(invert(Nt), multiply([...h, 1], Nf));
 }
 
-const worstError = (m: Mat3, from: Vec[], to: Vec[]) =>
+export const worstError = (m: Mat3, from: Vec[], to: Vec[]) =>
   Math.max(...from.map((p, i) => {
     const q = apply(m, p);
     return Math.hypot(q[0] - to[i][0], q[1] - to[i][1]);

@@ -1,4 +1,4 @@
-import type { Vec } from "./board";
+import { DOUBLE_OUTER, type Vec } from "./board";
 
 export interface DartSighting {
   pos: Vec; // board mm
@@ -36,6 +36,9 @@ const CONFIRM = 4; // frames, one of each framing
 const CONFIRM_UNCHANGED = 8;
 const CLEAR = 4;
 const CLEAR_UNBLOCKED = 12;
+const LEFTOVER = 0.45; // weaker sightings, away from the turn's darts, do not keep the board from being clear
+const GIVE_UP_CLEAR = 5000; // ms after the darts are gone
+const OFF_BOARD = DOUBLE_OUTER + 4; // mm: numbers and wall fittings out here can look like darts
 const ZERO_TURN_AGE = 8000; // ms
 const ZERO_TURN_BLOCK = 1500;
 
@@ -61,11 +64,19 @@ export class Tracker {
   private blockStart = 0;
   private walkedUp: { start: number; length: number } | null = null;
   private manual = false;
+  private clearSince: number | null = null;
+  /** Things that look like darts but were there when the turn began. */
+  private fixtures: Vec[] = [];
   /** Darts that could be seen before the view was blocked; others prove nothing by their absence. */
   private inView: boolean[] = [];
 
   get hasDarts(): boolean {
     return this.darts.length > 0;
+  }
+
+  /** How many darts are being kept track of, for the logs. */
+  get count(): number {
+    return this.darts.length;
   }
 
   get waitingForClear(): boolean {
@@ -78,6 +89,7 @@ export class Tracker {
     this.state = "clearing";
     this.needBlock = needBlock;
     this.walkedUp = null;
+    this.clearSince = null;
     this.clearRuns();
   }
 
@@ -113,14 +125,24 @@ export class Tracker {
     }
     this.blockRun = 0;
     if (!f.still) return [];
+    const darts = f.darts.filter((s) =>
+      (Math.hypot(...s.pos) <= OFF_BOARD || s.confidence >= EXTRA) &&
+      (s.changed || !this.fixtures.some((x) => dist(x, s.pos) < SAME)));
 
-    const known = this.darts.map((d) => f.darts.some((s) => s.confidence >= FAINT && dist(s.pos, d) < DUPLICATE));
-    const empty = !known.includes(true) && !f.darts.some((s) => s.confidence >= SEEN);
+    const known = this.darts.map((d) => darts.some((s) => s.confidence >= FAINT && dist(s.pos, d) < DUPLICATE));
+    const empty = !known.includes(true) &&
+      !darts.some((s) => s.confidence >= (this.state === "clearing" ? LEFTOVER : SEEN));
     this.emptyRun = empty ? this.emptyRun + 1 : 0;
 
     if (this.state === "clearing") {
       const enough = this.needBlock && !this.walkedUp ? CLEAR_UNBLOCKED : CLEAR;
-      if (this.emptyRun < enough) return [];
+      // Whatever is still seen long after this turn's darts were taken out is not one of them.
+      if (known.includes(true) || !this.walkedUp) this.clearSince = null;
+      else this.clearSince ??= f.time;
+      const waited = this.clearSince !== null && f.time - this.clearSince >= GIVE_UP_CLEAR;
+      if (this.emptyRun < enough && !waited) return [];
+      this.fixtures = f.darts.map((s) => s.pos);
+      this.clearSince = null;
       this.state = "armed";
       this.darts = [];
       this.walkedUp = null;
@@ -154,7 +176,7 @@ export class Tracker {
     }
 
     this.inView = known;
-    return this.findNewDarts(f.darts);
+    return this.findNewDarts(darts);
   }
 
   private findNewDarts(sightings: DartSighting[]): TrackerEvent[] {

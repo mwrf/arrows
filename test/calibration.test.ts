@@ -61,3 +61,20 @@ test("makes do with four landmarks when the others never show", () => {
   watch(v, 120, [5, 1]);
   expect(["watching", "blocked"]).toContain(v.status);
 });
+
+test("tells which of two places a landmark is really in", () => {
+  // Reported by a real phone: the 20 marker jumped between the two corners of its segment.
+  const seen = new Map<number, [number, number]>([[3, [801, 923]], [2, [232, 1085]], [6, [774, 1149]], [5, [262, 902]]]);
+  for (const first of [0, 1]) {
+    const v = new Vision();
+    for (let i = 0; i < 40; i++) {
+      const crop = v.nextCrop(1080, 1920), view_ = v.view(1080, 1920);
+      const twenty: [number, number] = i % 3 === first || i < 6 * first ? [535, 694] : [448, 712];
+      const detections = [...new Map(seen).set(0, twenty)].map(([cls, pos]) => ({ cls, pos, confidence: 0.8 }));
+      v.observe({ time: 1000 + i * 200, crop, detections, grid }, view_);
+    }
+    expect(v.status).toBe("watching");
+    const [x, y] = apply(v.calibration.toCamera!, [0, 0]);
+    expect(Math.hypot(x - 489, y - 1012)).toBeLessThan(4);
+  }
+});

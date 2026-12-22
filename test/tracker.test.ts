@@ -101,3 +101,37 @@ test("a dart entered by hand is not found again", () => {
   frames(20, [A, at(-50, 50, 0.8, false)]);
   expect(take()).toEqual([]);
 });
+
+// From a real board: something just below it was taken for a dart, at 13 to 37%, in most pictures.
+test("a faint fixture off the board does not hold up the next turn", () => {
+  const ghost = (c: number) => at(-25, 179, c, false);
+  frames(5, [A, ghost(0.3)]); frames(5, [A, B, ghost(0.34)]); frames(5, [A, B, C, ghost(0.37)]);
+  expect(take()).toHaveLength(3);
+  t.finishTurn();
+  block(); frames(4, [ghost(0.37)]);
+  expect(take()).toEqual(["ready"]);
+  frames(20, [ghost(0.37)]);
+  frames(5, [ghost(0.3), B]);
+  expect(take()).toEqual(["dart 60,60"]);
+});
+
+test("something that never goes away is ignored after a while", () => {
+  const stuck = at(40, 100, 0.8, false);
+  frames(5, [A, { ...stuck, confidence: 0.2 }]);
+  take();
+  t.finishTurn();
+  block(); frames(10, [stuck]);
+  expect(take()).toEqual([]);
+  frames(10, [stuck]);
+  expect(take()).toEqual(["ready"]);
+  frames(20, [stuck]);
+  frames(5, [stuck, B]);
+  expect(take()).toEqual(["dart 60,60"]);
+});
+
+test("darts left in the board are still waited for", () => {
+  frames(5, [A]); frames(5, [A, B]); take();
+  t.finishTurn();
+  block(); frames(60, [A, B]);
+  expect(take()).toEqual([]);
+});
