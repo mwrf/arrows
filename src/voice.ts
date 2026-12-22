@@ -30,8 +30,11 @@ export const voice = {
     speechSynthesis.getVoices(); // starts loading them
     speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   },
-  call(calls: Call[]) {
-    if (muted || !("speechSynthesis" in window)) return;
+  /** `then` runs once it has all been said, but not when muted. */
+  call(calls: Call[], then?: () => void) {
+    if (muted) return;
+    if (!("speechSynthesis" in window)) return then?.();
+    let last: SpeechSynthesisUtterance | null = null;
     const chosen = pickVoice();
     for (const c of calls) {
       const u = new SpeechSynthesisUtterance(c.text);
@@ -39,7 +42,10 @@ export const voice = {
       if (chosen) u.voice = chosen;
       u.rate = c.rate;
       u.pitch = c.pitch;
+      last = u;
+      if (then && c === calls[calls.length - 1]) u.onend = u.onerror = then;
       speechSynthesis.speak(u);
     }
+    if (then && last) setTimeout(then, 8000); // some phones never say when they have finished
   },
 };

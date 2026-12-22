@@ -14,7 +14,10 @@ async function game(setup, size = { width: 390, height: 844 }) {
   page.on("pageerror", (e) => { throw e; });
   await page.addInitScript(() => {
     window.said = [];
-    speechSynthesis.speak = (u) => window.said.push(u.text);
+    window.played = [];
+    const play = HTMLAudioElement.prototype.play;
+    HTMLAudioElement.prototype.play = function () { if (!this.muted) window.played.push(this); return play.call(this); };
+    speechSynthesis.speak = (u) => { window.said.push(u.text); setTimeout(() => u.onend?.(), 20); };
     window.__script = (h) => { window.h = h; h.vision.status = "watching"; h.play(); };
   });
   await page.goto("http://localhost:5199");
@@ -56,9 +59,11 @@ async function shot(page, name) {
   await shot(g.page, "play");
   await g.throw("D20"); // 40 left, minus 40 = finish
   assert.equal(await g.page.locator("[role=dialog] h2").textContent(), "Ann <b> wins");
+  await g.page.waitForFunction(() => window.played.length === 1 && window.played[0].currentTime > 0.2);
   await shot(g.page, "win");
   await g.page.getByText("Undo last dart").click();
   assert.deepEqual(await g.left(), [40, 101]);
+  assert.ok(await g.page.evaluate(() => window.played[0].paused), "the song stops");
   await g.throw("T20"); // bust
   assert.equal(await g.page.locator("output").textContent(), "Bust");
   assert.deepEqual(await g.left(), [101, 101]);
@@ -98,6 +103,33 @@ for (const [name, size] of [["small", { width: 320, height: 568 }], ["small-wide
   await g.ready();
   await g.throw("T20");
   await shot(g.page, name);
+}
+// A song chosen on the phone is kept, plays for the winner, and can be removed. Muted means silent.
+{
+  const g = await game(async (p) => {
+    const wav = Buffer.alloc(44 + 88200); // two seconds of silence
+    wav.write("RIFF", 0); wav.writeUInt32LE(36 + 88200, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(22050, 24); wav.writeUInt32LE(44100, 28);
+    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(88200, 40);
+    await p.locator("[name=song]").setInputFiles({ name: "our song.wav", mimeType: "audio/wav", buffer: wav });
+    await p.getByText("Winner's song: our song.wav").waitFor();
+    await p.reload();
+    await p.getByText("Winner's song: our song.wav").waitFor();
+    await shot(p, "song");
+    await pick(p, "101");
+  });
+  await g.ready();
+  await g.throw("T20", "S1", "D20");
+  await g.page.waitForFunction(() => window.played.length === 1);
+  assert.ok(await g.page.evaluate(() => Math.abs(window.played[0].duration - 2) < 0.1), "it is the chosen song");
+  await g.page.getByText("Undo last dart").click();
+  await g.page.getByText("Mute").click();
+  await g.throw("D20");
+  await g.page.waitForTimeout(300);
+  assert.equal(await g.page.evaluate(() => window.played.length), 1);
+  await g.page.getByText("New game").click();
+  await g.page.getByText("Remove").click();
+  await g.page.getByText("Choose a song for the winner").waitFor();
 }
 // Camera refused: a clear message, back at the start.
 {

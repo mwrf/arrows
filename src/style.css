@@ -45,6 +45,8 @@ fieldset input:focus-visible + span { outline: 3px solid #ffd23e; outline-offset
 .names input { flex: 1; min-width: 0; min-height: 50px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--line); background: transparent; }
 .names input::placeholder { color: var(--dim); }
 .quiet { text-align: center; color: var(--dim); text-decoration: underline; cursor: pointer; padding: 10px; overflow-wrap: anywhere; }
+.song { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+.song .quiet { flex: 1 1 100%; padding-bottom: 2px; }
 
 /* aim */
 canvas { display: block; width: 100%; aspect-ratio: 1; background: #000; border-radius: 6px; }
