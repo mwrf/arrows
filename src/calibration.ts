@@ -4,8 +4,12 @@ import { apply, findHomography, invert, type Mat3 } from "./homography";
 export interface Landmark { cls: number; pos: Vec; confidence: number }
 export interface Crop { x: number; y: number; size: number }
 
-const MIN_CONFIDENCE = 0.5;
+export const ENOUGH = 4; // landmarks needed to place the board
+const MIN_CONFIDENCE = 0.35;
 const STEADY = 0.012; // fraction of the crop a landmark may wander
+
+/** The landmarks seen well enough to trust. */
+export const clear = (landmarks: Landmark[]) => landmarks.filter((l) => l.confidence >= MIN_CONFIDENCE);
 
 /** Finds the board from its landmarks, holds that position, and notices if the phone moves. */
 export class Calibration {
@@ -31,12 +35,12 @@ export class Calibration {
    * though the current position still looks right.
    */
   update(landmarks: Landmark[], crop: Crop, frames: number, force = false): boolean {
-    const good = landmarks.filter((l) => l.confidence >= MIN_CONFIDENCE);
+    const good = clear(landmarks);
     if (!force && this.toBoard && good.filter((l) => this.offset(l) < STEADY * crop.size).length >= good.length - 1) {
       this.history = [];
       return false;
     }
-    if (good.length < 4) {
+    if (good.length < ENOUGH) {
       this.history = [];
       return false;
     }

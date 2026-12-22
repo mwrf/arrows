@@ -1,7 +1,8 @@
 """Build a test video of darts landing, from two dart-sense sample photos.
 
-Usage: python e2e/make_video.py path/to/dart-sense e2e/out/board.y4m [light]
+Usage: python e2e/make_video.py path/to/dart-sense e2e/out/board.y4m [light] [size]
 `light` below 1 dims the room, e.g. 0.1 for a tenth of the light.
+`size` puts the board off centre in a 1080 x 1920 picture, that fraction of its width.
 Needs: pip install opencv-python numpy
 
 Both photos share one camera position. Each photo fills in the board behind the
@@ -16,6 +17,8 @@ import numpy as np
 FPS = 5
 src, dst = sys.argv[1:3]
 light = float(sys.argv[3]) if len(sys.argv) > 3 else 1
+size = float(sys.argv[4]) if len(sys.argv) > 4 else None
+W, H_OUT = (1080, 1920) if size else (800, 800)
 read = lambda n: cv2.imread(f"{src}/data/darts/images/small_sample/1054_171023_{n}.png").astype(np.float32)
 a, b = read("48"), read("53")
 
@@ -73,14 +76,20 @@ scenes.append((empty, 8, False))
 os.makedirs(os.path.dirname(dst), exist_ok=True)
 rng = np.random.default_rng(1)
 with open(dst, "wb") as f:
-    f.write(f"YUV4MPEG2 W800 H800 F{FPS}:1 Ip A1:1 C420jpeg\n".encode())
+    f.write(f"YUV4MPEG2 W{W} H{H_OUT} F{FPS}:1 Ip A1:1 C420jpeg\n".encode())
     for im, seconds, arm in scenes:
         for i in range(int(seconds * FPS)):
             fr = im.copy()
             if arm:
                 x = 150 + (i * 97) % 300
                 cv2.rectangle(fr, (x, 60), (x + 420, 800), (70, 90, 120), -1)
-            fr = 255 * (np.clip(fr / 255, 0, 1) ** 2.2 * light) ** (1 / 2.2) + rng.normal(0, 3, im.shape)
+            if size:
+                n = int(W * size)
+                wall = np.full((H_OUT, W, 3), 90.0)
+                y, x = (H_OUT - n) // 2 + 90, (W - n) // 2 + 130
+                wall[y:y + n, x:x + n] = cv2.resize(fr, (n, n), interpolation=cv2.INTER_AREA)
+                fr = wall
+            fr = 255 * (np.clip(fr / 255, 0, 1) ** 2.2 * light) ** (1 / 2.2) + rng.normal(0, 3, fr.shape)
             yuv = cv2.cvtColor(np.clip(fr, 0, 255).astype(np.uint8), cv2.COLOR_BGR2YUV_I420)
             f.write(b"FRAME\n" + yuv.tobytes())
 cv2.imwrite(dst + ".png", np.hstack([empty, scenes[3][0], scenes[7][0]]))

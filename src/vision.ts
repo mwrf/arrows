@@ -1,5 +1,5 @@
 import { DART_CLASS, type Vec } from "./board";
-import { Calibration, type Crop } from "./calibration";
+import { Calibration, clear, ENOUGH, type Crop } from "./calibration";
 import type { Detection } from "./detect";
 import { apply } from "./homography";
 import { Scene } from "./scene";
@@ -28,6 +28,19 @@ const CHANGE_RADIUS = 0.03; // of the crop, about 14 mm
 const FRAMINGS = [1, 1.12, 0.96, 1.2];
 const FIND_FRAMES = 4;
 const MEASURE_FRAMES = 8;
+const MEASURE_TRIES = 30; // frames, not time, because some phones manage only one a second
+
+/**
+ * Where to look for the board: [size, x, y] as fractions of the picture, with
+ * x and y the offset of the middle. The detector sees nothing when the board
+ * fills less than about two thirds of what it is given, so zoom in by steps.
+ */
+const PLACES: [number, number, number][] = [1, 0.7, 0.5, 0.35].flatMap((size) => {
+  const shift = size === 1 ? 0 : (1 - size) / 2;
+  const around: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+  return [[size, 0, 0], ...(size < 1 && size >= 0.5 ? around.map(([x, y]) => [size, x * shift, y * shift]) : [])] as
+    [number, number, number][];
+}).sort((a, b) => Math.hypot(a[1], a[2]) - Math.hypot(b[1], b[2])); // the middle first
 
 /** Everything between raw detections and scoring events. Knows nothing about the game. */
 export class Vision {
@@ -40,11 +53,18 @@ export class Vision {
   private litSince: number | null = null;
   private sceneCrop = "";
   private frame = 0;
+  private place = 0;
+  private tries = 0;
+  /** Landmarks in the latest picture, out of six, to show while aiming. */
+  landmarksSeen = 0;
 
   /** The area to examine next: the view, framed a little differently each time. */
   nextCrop(width: number, height: number): Crop {
     const v = this.view(width, height);
-    if (this.status === "searching" || this.lookWide) return v;
+    if (this.status === "searching" || this.lookWide) {
+      const [size, dx, dy] = PLACES[this.place];
+      return { x: v.x + v.size * ((1 - size) / 2 + dx), y: v.y + v.size * ((1 - size) / 2 + dy), size: v.size * size };
+    }
     const size = v.size * FRAMINGS[this.frame % FRAMINGS.length];
     return { x: v.x + (v.size - size) / 2, y: v.y + (v.size - size) / 2, size };
   }
@@ -62,14 +82,19 @@ export class Vision {
     this.frame++;
     if (!this.lastSeen) this.lastSeen = o.time;
     const landmarks = o.detections.filter((d) => d.cls !== DART_CLASS);
+    this.landmarksSeen = clear(landmarks).length;
+    // Stay where the board shows up until it is confirmed; otherwise look elsewhere.
+    const found = this.landmarksSeen >= ENOUGH;
+    if ((this.status === "searching" || this.lookWide) && !found) this.place = (this.place + 1) % PLACES.length;
 
     if (this.status === "searching" || this.status === "measuring") {
       // First find the board in the wide view, then measure it precisely close up.
       if (this.calibration.update(landmarks, o.crop, this.status === "searching" ? FIND_FRAMES : MEASURE_FRAMES, true)) {
         this.status = this.status === "searching" ? "measuring" : "watching";
+        this.tries = 0;
         this.lastSeen = o.time;
         this.lookWide = false;
-      } else if (this.status === "measuring" && o.time - this.lastSeen > 2 * LOST_AFTER) {
+      } else if (this.status === "measuring" && ++this.tries > MEASURE_TRIES) {
         this.status = "searching";
       }
       return [];
@@ -80,12 +105,13 @@ export class Vision {
     const lost = o.time - this.lastSeen > LOST_AFTER;
     if (visible < 4 && this.calibration.update(landmarks, o.crop, FIND_FRAMES)) {
       this.status = "measuring"; // the phone or board moved
+      this.tries = 0;
       this.lastSeen = o.time;
       this.lookWide = false;
       return [];
     }
     // Alternate in runs long enough for a new position to be confirmed.
-    this.lookWide = lost && Math.floor((o.time - this.lastSeen) / LOST_AFTER) % 2 === 1;
+    if (!(this.lookWide && found)) this.lookWide = lost && Math.floor((o.time - this.lastSeen) / LOST_AFTER) % 2 === 1;
 
     const key = `${view.x}|${view.y}|${view.size}`;
     if (key !== this.sceneCrop) {

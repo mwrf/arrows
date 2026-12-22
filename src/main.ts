@@ -6,6 +6,7 @@ import { closeVideo, Detector, openCamera, openRecording } from "./camera";
 import type { Detection } from "./detect";
 import { Game, type GameConfig } from "./game";
 import { apply } from "./homography";
+import { log } from "./log";
 import type { TrackerEvent } from "./tracker";
 import { Vision } from "./vision";
 import { voice } from "./voice";
@@ -84,6 +85,8 @@ function showStart(error = "") {
 
 // ---------- camera loop ----------
 
+const MARKERS = ["20", "3", "11", "6", "dart", "9", "15"]; // by detector class
+
 async function begin() {
   const mine = ++run;
   game = new Game(config);
@@ -94,12 +97,14 @@ async function begin() {
   try {
     await (recording ? openRecording(video, recording) : openCamera(video));
     if (mine !== run) return;
+    log("camera", { recorded: !!recording, width: video.videoWidth, height: video.videoHeight, agent: navigator.userAgent });
     void keepAwake();
     const scripted = import.meta.env.DEV ? window.__script : undefined;
     if (scripted) return void scripted({ event: onEvent, play: showPlay, vision });
     detector ??= new Detector((f) => { loading = f; updateAim(); });
-    await detector.ready;
+    log("detector", { runsOn: await detector.ready, isolated: crossOriginIsolated });
     loading = 1;
+    let frames = 0, spent = 0, reported = performance.now();
     while (mine === run) {
       if (document.hidden || video.readyState < 2 || (video.paused && !video.ended)) {
         await new Promise((r) => setTimeout(r, 200));
@@ -112,7 +117,21 @@ async function begin() {
       if (mine !== run) return;
       seen = found.detections;
       const before = vision.status;
+      frames++;
+      spent += performance.now() - began;
       for (const e of vision.observe({ time: began, crop, ...found }, view)) onEvent(e);
+      if (before !== vision.status) log("status", { from: before, to: vision.status });
+      if (performance.now() - reported > (screen === "aim" ? 3000 : 15000)) {
+        log("look", {
+          status: vision.status, frames, msPerFrame: Math.round(spent / frames),
+          brightness: Math.round(found.grid.reduce((s, v) => s + v, 0) / found.grid.length),
+          area: [crop.x, crop.y, crop.size].map(Math.round),
+          // [number beside the marker or "dart", confidence %, x, y]
+          sees: seen.slice(0, 12).map((d) => [MARKERS[d.cls], Math.round(d.confidence * 100), ...d.pos.map(Math.round)]),
+        });
+        frames = spent = 0;
+        reported = performance.now();
+      }
       if (screen === "aim") {
         if (vision.status === "watching") showPlay();
         else updateAim();
@@ -121,6 +140,7 @@ async function begin() {
     }
   } catch (e) {
     if (mine !== run) return;
+    log("failed", { message: e instanceof Error ? e.message : String(e) });
     detector?.close();
     detector = null;
     stop();
@@ -182,13 +202,19 @@ function draw() {
 
 // ---------- aim screen ----------
 
+const AIM_HELP = "Stand the phone so the whole board fills the picture. A little to one side is best, out of the way of your throw. It must not move during play.";
+const SLOW_HELP = "Still looking. Move the phone closer or more square to the board, keep all the numbers in the picture, and check nothing bright is glaring behind it.";
+const SLOW_SEARCH = 12_000;
+let lookingSince = 0;
+
 function showAim() {
+  lookingSince = 0;
   screen = "aim";
   app.innerHTML = `
     <section class="aim">
       <canvas aria-label="Camera view"></canvas>
       <div><h2 role="status"></h2>
-        <p>Stand the phone so the whole board fills the picture. A little to one side is best, out of the way of your throw. It must not move during play.</p>
+        <p></p>
         <button data-do="quit">Back</button></div>
     </section>`;
   updateAim();
@@ -202,6 +228,11 @@ function updateAim() {
     : vision.status === "searching" ? "Looking for the board"
     : "Board found, hold still";
   if (h.textContent !== text) h.textContent = text;
+  lookingSince = vision.status === "searching" && loading >= 1 ? lookingSince || Date.now() : 0;
+  const slow = lookingSince && Date.now() - lookingSince > SLOW_SEARCH;
+  const p = $(".aim p")!;
+  const help = slow ? `${SLOW_HELP} Last look: ${vision.landmarksSeen} of 6 board markers, 4 needed.` : AIM_HELP;
+  if (p.textContent !== help) p.textContent = help;
 }
 
 // ---------- play screen ----------
@@ -295,6 +326,7 @@ function onEvent(e: TrackerEvent) {
   const g = game!;
   if (e.type === "dart") {
     const dart = scoreAt(e.pos);
+    log("dart", { read: label(dart), mm: e.pos.map(Math.round) });
     if (!g.add(dart)) return;
     voice.say(spoken(dart));
     if (g.outcome !== "open") {
@@ -302,6 +334,7 @@ function onEvent(e: TrackerEvent) {
       voice.say(g.outcome === "win" ? `Game shot, ${g.config.players[g.turn.player]}` : g.outcome === "bust" ? "Bust" : String(g.turnTotal));
     }
   } else if (e.type === "collected") {
+    log("collected", { darts: g.turn.darts.map(label) });
     if (g.winner !== null) return;
     voice.say(g.turnTotal ? String(g.turnTotal) : "No score");
     g.endTurn();
@@ -336,8 +369,10 @@ app.onclick = (event) => {
     const n = Number(b.dataset.set), i = editing!;
     const dart: Dart = n === 50 ? { segment: 25, multiplier: 2 } : { segment: n, multiplier: n === 0 || n === 25 ? 1 : multiplier };
     return change(() => {
-      if (g.turn.darts[i]) g.correct(i, dart);
-      else if (g.add(dart)) vision.tracker.dartAddedByHand();
+      if (g.turn.darts[i]) {
+        log("corrected", { from: label(g.turn.darts[i]), to: label(dart) });
+        g.correct(i, dart);
+      } else if (g.add(dart)) vision.tracker.dartAddedByHand();
     });
   }
   switch (b.dataset.do) {

@@ -12,7 +12,8 @@ A phone web app that watches a dartboard and keeps score by itself. 501, 301 and
    next turn starts.
 
 If a dart is misread, tap it to change it. **Undo** and **End turn** are there too.
-All video stays on the phone.
+All video stays on the phone. Short text reports (what the detector found, speed,
+errors, darts scored; no pictures or names) go to the Vercel runtime logs.
 
 **Known limits.** One camera cannot see a tip hidden behind another dart, and a
 dart within a millimetre or two of a wire can be read as its neighbour. A turn
@@ -42,6 +43,7 @@ video. It needs Playwright, a build, and the video from `e2e/make_video.py`.
 | `src/vision.ts` | Joins those together |
 | `src/game.ts` | X01 rules |
 | `src/main.ts` | Screens |
+| `src/log.ts`, `api/log.js` | Text reports to the Vercel logs |
 
 ## The detector
 

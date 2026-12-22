@@ -2,6 +2,7 @@
 // Needs `npm run build` and a video from make_video.py: node e2e/vision.mjs [video] [port]
 import { createRequire } from "node:module";
 import { preview } from "vite";
+import { POST } from "../api/log.js";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const [video = "e2e/out/board.y4m", port = "4173"] = process.argv.slice(2);
@@ -13,6 +14,11 @@ const browser = await chromium.launch({ args: [
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 page.on("pageerror", (e) => console.log("page error:", e.message));
 page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
+// Stand in for Vercel, which runs api/log.js in production.
+await page.route("**/api/log", async (route) => {
+  const res = await POST(new Request("http://x/api/log", { method: "POST", body: route.request().postData() }));
+  await route.fulfill({ status: res.status });
+});
 await page.goto(`http://localhost:${port}`);
 console.log("isolated:", await page.evaluate(() => crossOriginIsolated));
 await page.getByText("Point at the board").click();
