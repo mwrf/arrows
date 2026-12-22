@@ -83,6 +83,19 @@ function showStart(error = "") {
   };
 }
 
+// ---------- staying up to date ----------
+
+const script = document.querySelector<HTMLScriptElement>("script[type=module][src]")?.getAttribute("src") ?? "";
+
+/** Reloads if a newer version has been published. Only between games, never during one. */
+async function update() {
+  try {
+    const page = await fetch("/", { cache: "no-store" });
+    if (!page.ok || page.redirected || (await page.text()).includes(script)) return;
+    if (screen === "start") location.reload();
+  } catch { /* offline: carry on with this version */ }
+}
+
 // ---------- camera loop ----------
 
 const MARKERS = ["20", "3", "11", "6", "dart", "9", "15"]; // by detector class
@@ -97,7 +110,7 @@ async function begin() {
   try {
     await (recording ? openRecording(video, recording) : openCamera(video));
     if (mine !== run) return;
-    log("camera", { recorded: !!recording, width: video.videoWidth, height: video.videoHeight, agent: navigator.userAgent });
+    log("camera", { version: script.replace(/^.*index-|\.js$/g, ""), recorded: !!recording, width: video.videoWidth, height: video.videoHeight, agent: navigator.userAgent });
     void keepAwake();
     const scripted = import.meta.env.DEV ? window.__script : undefined;
     if (scripted) return void scripted({ event: onEvent, play: showPlay, vision });
@@ -162,7 +175,8 @@ async function keepAwake() {
   } catch { /* the phone may refuse on low battery; play still works */ }
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || screen === "start") return;
+  if (document.hidden) return;
+  if (screen === "start") return void update();
   void keepAwake();
   void video.play().catch(() => {});
 });
@@ -388,7 +402,7 @@ app.onclick = (event) => {
       return showPlay();
     case "mute": voice.toggle(); return showPlay();
     case "rematch": game = g.rematch(); return showPlay();
-    case "quit": stop(); game = null; return showStart();
+    case "quit": stop(); game = null; showStart(); return void update();
   }
 };
 

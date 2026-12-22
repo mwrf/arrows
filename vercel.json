@@ -5,6 +5,8 @@
       { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
       { "key": "Cross-Origin-Embedder-Policy", "value": "require-corp" }
     ] },
+    { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+    { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
     { "source": "/(model|ort)/(.*)", "headers": [
       { "key": "Cache-Control", "value": "private, max-age=2592000" }
     ] }
