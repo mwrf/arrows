@@ -1,18 +1,19 @@
 // Plays the test video through a fake camera and the real detector, in the built app.
-// Needs `npm run build` and e2e/out/board.y4m (see make_video.py).
+// Needs `npm run build` and a video from make_video.py: node e2e/vision.mjs [video] [port]
 import { createRequire } from "node:module";
 import { preview } from "vite";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
+const [video = "e2e/out/board.y4m", port = "4173"] = process.argv.slice(2);
 const EXPECTED = ["12+4+8", "13+6+Miss"]; // as labelled in the source photos, any order in a turn
-const server = await preview({ preview: { port: 4173 } });
+const server = await preview({ preview: { port: Number(port) } });
 const browser = await chromium.launch({ args: [
   "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
-  "--use-file-for-fake-video-capture=e2e/out/board.y4m"] });
+  `--use-file-for-fake-video-capture=${video}`] });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 page.on("pageerror", (e) => console.log("page error:", e.message));
 page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
-await page.goto("http://localhost:4173");
+await page.goto(`http://localhost:${port}`);
 console.log("isolated:", await page.evaluate(() => crossOriginIsolated));
 await page.getByText("Point at the board").click();
 await page.waitForSelector(".play", { timeout: 60000 });
@@ -41,7 +42,8 @@ while (Date.now() - began < 95000 && turns.length < EXPECTED.length) {
 console.log("turns:", JSON.stringify(turns));
 await browser.close();
 await server.close();
-const final = turns.at(-1)?.[1];
-const ok = final === "477 / 482";
-console.log(ok ? "PASS" : `FAIL: expected 477 / 482 (${EXPECTED})`);
+// The video loops, so either turn can come first.
+const tidy = (list) => list.map((t) => t.split("+").sort().join("+")).sort().join(" then ");
+const ok = tidy(turns.map((t) => t[0].split("+").concat("Miss", "Miss").slice(0, 3).join("+"))) === tidy(EXPECTED);
+console.log(ok ? "PASS" : `FAIL: expected ${EXPECTED.join(" and ")}`);
 process.exit(ok ? 0 : 1);

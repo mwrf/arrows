@@ -53,11 +53,11 @@ const started = start().catch((e) => {
 });
 started.catch(() => {});
 
-onmessage = async (e: MessageEvent<{ id: number; pixels: ArrayBuffer }>) => {
+onmessage = async (e: MessageEvent<{ id: number; pixels: ArrayBuffer; gamma: number }>) => {
   try {
     await started;
     const rgba = new Uint8ClampedArray(e.data.pixels);
-    postMessage({ type: "result", id: e.data.id, detections: decode(await run(toTensor(rgba))) });
+    postMessage({ type: "result", id: e.data.id, detections: decode(await run(toTensor(rgba, e.data.gamma))) });
   } catch (err) {
     postMessage({ type: "failed", message: err instanceof Error ? err.message : String(err) });
   }

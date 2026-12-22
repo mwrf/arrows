@@ -7,6 +7,8 @@ import type { Vec } from "./board";
  */
 export const GRID = 100;
 const PIXEL_CHANGE = 22;
+/** Camera noise moves a cell by about 1, so this is still a real change. */
+const DARK_CHANGE = 5;
 
 /** Averages a square RGBA image down to a GRID x GRID greyscale one. */
 export function toGrid(rgba: Uint8ClampedArray, size: number): Float32Array {
@@ -33,6 +35,22 @@ function compare(a: Float32Array, b: Float32Array): Uint8Array {
   return Uint8Array.from(a, (v, i) => (Math.abs(v - b[i] - shift) > PIXEL_CHANGE ? 1 : 0));
 }
 
+/**
+ * Marks cells where something may have landed. A dart alters a black segment, or
+ * a badly lit one, far less than a bright one, so the darker the cell the
+ * smaller the change that counts. Shadows and exposure scale with brightness
+ * too, so the overall change is taken out as a ratio.
+ */
+function compareLocal(a: Float32Array, b: Float32Array): Uint8Array {
+  let sumA = 0, sumB = 0;
+  for (let i = 0; i < a.length; i++) { sumA += a[i]; sumB += b[i]; }
+  const gain = sumB ? sumA / sumB : 1;
+  return Uint8Array.from(a, (v, i) => {
+    const was = b[i] * gain;
+    return Math.abs(v - was) > Math.min(PIXEL_CHANGE, DARK_CHANGE + was * 0.2) ? 1 : 0;
+  });
+}
+
 const fraction = (mask: Uint8Array) => mask.reduce((s, v) => s + v, 0) / mask.length;
 
 export class Scene {
@@ -48,8 +66,8 @@ export class Scene {
     this.motion = this.last ? fraction(compare(grid, this.last)) : 1;
     this.last = grid;
     this.reference ??= grid;
-    this.mask = compare(grid, this.reference);
-    this.changed = fraction(this.mask);
+    this.mask = compareLocal(grid, this.reference);
+    this.changed = fraction(compare(grid, this.reference));
   }
 
   /** True if anything changed within `radius` of a point (both 0-1 of the picture). */

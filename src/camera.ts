@@ -1,5 +1,5 @@
 import type { Crop } from "./calibration";
-import { INPUT, type Detection } from "./detect";
+import { gammaFor, INPUT, type Detection } from "./detect";
 import { toGrid } from "./scene";
 
 export async function openCamera(video: HTMLVideoElement): Promise<void> {
@@ -90,7 +90,7 @@ export class Detector {
     const grid = toGrid(snapshot(this.thumbPen, video, view, THUMB), THUMB);
     const r = await new Promise<{ detections: Detection[] }>((resolve, reject) => {
       this.waiting = { resolve, reject };
-      this.worker.postMessage({ pixels }, [pixels]);
+      this.worker.postMessage({ pixels, gamma: gammaFor(grid) }, [pixels]);
     });
     return {
       grid,

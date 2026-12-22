@@ -7,12 +7,24 @@ const SAME_TIP = 9; // px of the 800 px input
 
 export interface Detection { cls: number; confidence: number; pos: Vec }
 
-export function toTensor(rgba: Uint8ClampedArray): Float32Array {
+const DARK_PICTURE = 25; // average brightness, 0-255
+const BRIGHTEN = 0.7;
+
+/**
+ * Gamma to apply before detection. Brightening helps the detector only when the
+ * picture is very dark; in ordinary light it finds fewer darts.
+ */
+export function gammaFor(grid: Float32Array): number {
+  return grid.reduce((s, v) => s + v, 0) / grid.length < DARK_PICTURE ? BRIGHTEN : 1;
+}
+
+export function toTensor(rgba: Uint8ClampedArray, gamma = 1): Float32Array {
+  const level = Float32Array.from({ length: 256 }, (_, v) => (v / 255) ** gamma);
   const n = INPUT * INPUT, out = new Float32Array(n * 3);
   for (let i = 0, j = 0; i < n; i++, j += 4) {
-    out[i] = rgba[j] / 255;
-    out[i + n] = rgba[j + 1] / 255;
-    out[i + 2 * n] = rgba[j + 2] / 255;
+    out[i] = level[rgba[j]];
+    out[i + n] = level[rgba[j + 1]];
+    out[i + 2 * n] = level[rgba[j + 2]];
   }
   return out;
 }
