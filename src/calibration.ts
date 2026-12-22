@@ -9,6 +9,7 @@ const CLEAR = 0.35;
 const FAINT = 0.12; // enough when the landmark is just where it should be
 const STEADY = 0.012; // fraction of the crop a landmark may wander
 const AGREE = 3; // mm
+const SKEW = 20; // mm: how far perspective may bend the board when only four landmarks show
 const EXPECTED = 0.07; // fraction of the crop: how far off the rough position may be
 
 /** The landmarks seen well enough to trust without knowing where the board is. */
@@ -86,7 +87,9 @@ export class Calibration {
    */
   measure(landmarks: Landmark[], crop: Crop, frames: number, settle: boolean): boolean {
     const seen = new Map(landmarks
-      .filter((l) => l.confidence >= FAINT && this.offset(l) < EXPECTED * crop.size)
+      // The rough position can be well out on the side where no landmark was seen, so it
+      // only vouches for faint ones. Clear ones are checked against each other below.
+      .filter((l) => l.confidence >= CLEAR || (l.confidence >= FAINT && this.offset(l) < EXPECTED * crop.size))
       .map((l) => [l.cls, l.pos]));
     const compared = [...seen].filter(([cls]) => this.lastSeen(cls));
     const shifted = compared.filter(([cls, p]) => moved(p, this.lastSeen(cls), crop));
@@ -136,6 +139,7 @@ export class Calibration {
       const flat = points.size === 4 ? fitAffine(camera, board) : m;
       if (!flat) return;
       const error = worstError(flat, camera, board);
+      if (error > SKEW) return;
       if (!best || points.size > best.points.size || error < best.error) best = { points, m, error };
     };
     attempt(0, new Map());

@@ -5,6 +5,9 @@ import { winningTune } from "./tune";
 let chosen: File | null = null;
 let audio: HTMLAudioElement | null = null;
 let cued = false;
+let ending: ReturnType<typeof setInterval> | undefined;
+const LENGTH = 10_000; // ms
+const FADE = 1000;
 
 function store<T>(mode: IDBTransactionMode, use: (s: IDBObjectStore) => IDBRequest): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -33,6 +36,8 @@ function forget() {
 }
 
 export const song = {
+  /** Told whenever the music stops. */
+  onstop: null as (() => void) | null,
   get name() { return chosen?.name ?? null; },
   get playing() { return !!audio && !audio.paused; },
 
@@ -67,10 +72,20 @@ export const song = {
   play() {
     const a = load();
     a.currentTime = 0;
+    a.volume = 1;
+    clearInterval(ending);
+    const began = Date.now();
+    ending = setInterval(() => {
+      const left = began + LENGTH - Date.now();
+      if (left <= 0) song.stop();
+      else if (left < FADE) a.volume = left / FADE; // iPhones ignore this and simply stop
+    }, 50);
     a.play().catch((e) => log("failed", { what: "song", why: String(e?.name) }));
   },
   stop() {
     cued = false;
+    clearInterval(ending);
     audio?.pause();
+    song.onstop?.();
   },
 };

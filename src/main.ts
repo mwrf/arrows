@@ -461,4 +461,5 @@ declare global {
 
 draw();
 showStart();
+song.onstop = () => app.querySelectorAll('[data-song="try"]').forEach((b) => { b.textContent = "Listen"; });
 void song.restore().then(() => { if (screen === "start" && song.name && !app.contains(document.activeElement)) showStart(); });

@@ -54,6 +54,8 @@ export class Vision {
   private lookWide = false;
   private litSince: number | null = null;
   private sceneCrop = "";
+  /** The reference picture was taken when the last dart was counted, so it shows the darts. */
+  private trusted = false;
   private frame = 0;
   private place = 0;
   private tries = 0;
@@ -136,6 +138,7 @@ export class Vision {
     const key = `${view.x}|${view.y}|${view.size}`;
     if (key !== this.sceneCrop) {
       this.scene.reset();
+      this.trusted = false;
       this.sceneCrop = key;
     }
     this.scene.update(o.grid);
@@ -146,13 +149,20 @@ export class Vision {
     // A lasting change with the board in plain sight is the lighting.
     if (still && !blocked && this.scene.changed > BUSY) {
       this.litSince ??= o.time;
-      if (o.time - this.litSince > RELIGHT_AFTER) this.scene.setReference();
+      if (o.time - this.litSince > RELIGHT_AFTER) {
+        this.scene.setReference();
+        this.trusted = false;
+      }
     } else this.litSince = null;
 
     const events = this.tracker.update({
       time: o.time,
       blocked,
       still,
+      unchanged: (pos) => {
+        const [x, y] = apply(this.calibration.toCamera!, pos);
+        return this.trusted && !this.scene.changedNear([(x - view.x) / view.size, (y - view.y) / view.size], CHANGE_RADIUS);
+      },
       darts: o.detections.filter((d) => d.cls === DART_CLASS).map((d) => ({
         pos: apply(this.calibration.toBoard!, d.pos),
         confidence: d.confidence,
@@ -160,7 +170,10 @@ export class Vision {
           [(d.pos[0] - view.x) / view.size, (d.pos[1] - view.y) / view.size] as Vec, CHANGE_RADIUS),
       })),
     });
-    if (events.length) this.scene.setReference();
+    if (events.length) {
+      this.scene.setReference();
+      this.trusted = true;
+    }
     return events;
   }
 }

@@ -188,3 +188,40 @@ test("a weak sighting where nothing changed does not count", () => {
   frames(40, [at(-46, -85, 0.22, false)]);
   expect(take()).toEqual([]);
 });
+
+// The rest come from one real game.
+test("a flight does not take the place of a dart that landed at the same time", () => {
+  frames(5, [at(46, -54)]); take();
+  frames(1, [at(46, -54), at(36, 4, 0.26)]);
+  frames(4, [at(46, -54), at(36, 4, 0.26), at(104, 30, 0.74), at(26, -38, 0.6)]);
+  expect(take()).toEqual(["dart 104,30", "dart 26,-38"]);
+});
+
+test("a dart passed over when others landed is counted once it is seen well", () => {
+  frames(4, [at(102, 28, 0.81), at(76, 7, 0.67), at(30, -97, 0.27)]);
+  expect(take()).toHaveLength(2);
+  frames(10, [at(102, 28, 0.8, false), at(76, 7, 0.8, false), at(30, -97, 0.56, false)]);
+  expect(take()).toEqual(["dart 30,-97"]);
+});
+
+test("one dart placed now here, now there, counts once", () => {
+  for (let i = 0; i < 10; i++) frames(1, [i % 2 ? at(56, 118, 0.49) : at(42, 116, 0.46)]);
+  for (let i = 0; i < 10; i++) frames(1, [at(78, 117, 0.49)]);
+  expect(take()).toHaveLength(1);
+});
+
+test("the turn goes on when someone passes and a dart is seen a little way off", () => {
+  frames(5, [at(-25, -2, 0.33)]); take();
+  const there = { unchanged: () => true } as object;
+  block(); frames(10, [at(-10, 0, 0.26, false)], there);
+  frames(5, [at(-10, 0, 0.26, false), at(100, 80)], there);
+  expect(take()).toEqual(["dart 100,80"]);
+  // Really taken out: the picture changes there.
+  block(); frames(4, []);
+  expect(take()).toEqual(["collected", "ready"]);
+});
+
+test("a short interruption does not lose a dart that has just landed", () => {
+  frames(2, [A]); block(3); frames(2, [A]);
+  expect(take()).toEqual(["dart 10,-100"]);
+});

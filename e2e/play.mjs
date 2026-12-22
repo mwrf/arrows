@@ -96,6 +96,12 @@ async function shot(page, name) {
   assert.deepEqual(await g.left(), [121]);
   await g.throw("T20", "T20", "S1");
   assert.equal(await g.page.locator("[role=dialog] h2").textContent(), "Player 1 finished");
+  // The music fades out by itself after ten seconds.
+  await g.page.waitForFunction(() => window.played[0]?.currentTime > 0);
+  const began = Date.now();
+  await g.page.waitForFunction(() => window.played[0].paused, null, { timeout: 15000 });
+  const lasted = (Date.now() - began) / 1000;
+  assert.ok(lasted > 9 && lasted < 11, `the song lasted ${lasted} s`);
 }
 // The smallest common phone, two players, both ways up.
 for (const [name, size] of [["small", { width: 320, height: 568 }], ["small-wide", { width: 568, height: 320 }]]) {

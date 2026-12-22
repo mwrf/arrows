@@ -78,3 +78,20 @@ test("tells which of two places a landmark is really in", () => {
     expect(Math.hypot(x - 489, y - 1012)).toBeLessThan(4);
   }
 });
+
+test("is not put off by a poor first guess", () => {
+  // From a real phone that was stuck here for half a minute. Only the left side showed at first.
+  const all = new Map<number, [number, number]>([[3, [822, 911]], [2, [287, 1035]], [0, [498, 699]], [5, [316, 866]], [6, [791, 1113]]]);
+  const v = new Vision();
+  let frames = 0;
+  for (; frames < 40 && v.status !== "watching"; frames++) {
+    const crop = v.nextCrop(1080, 1920), view_ = v.view(1080, 1920);
+    const detections = [...all].filter(([cls]) => v.status !== "searching" || [0, 2, 5].includes(cls))
+      .map(([cls, pos]) => ({ cls, pos: [pos[0] + (cls === 5 && v.status === "searching" ? -12 : 0), pos[1]] as [number, number], confidence: cls === 6 ? 0.5 : 0.85 }));
+    v.observe({ time: 1000 + frames * 200, crop, detections, grid }, view_);
+  }
+  expect(v.status).toBe("watching");
+  expect(frames).toBeLessThan(20);
+  const [x, y] = apply(v.calibration.toBoard!, [822, 911]);
+  expect(Math.hypot(x - 170 * Math.sin(81 * Math.PI / 180), y + 170 * Math.cos(81 * Math.PI / 180))).toBeLessThan(1);
+});
