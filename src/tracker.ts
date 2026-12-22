@@ -79,6 +79,15 @@ export class Tracker {
     return this.darts.length;
   }
 
+  /** Seen but not counted yet, for the logs: x, y, frames seen, frames missed, confidence, picture changed. */
+  get pending(): number[][] {
+    return this.candidates.map((c) =>
+      [Math.round(c.pos[0]), Math.round(c.pos[1]), c.hits, c.misses, Math.round(c.confidence * 100), +c.changed]);
+  }
+
+  /** The same, for what was still uncounted when the view was last blocked. */
+  uncounted: number[][] = [];
+
   get waitingForClear(): boolean {
     return this.state === "clearing";
   }
@@ -114,6 +123,7 @@ export class Tracker {
     if (f.blocked) {
       if (this.blockRun === 0) this.blockStart = f.time;
       this.blockRun++;
+      if (this.candidates.length) this.uncounted = this.pending;
       this.candidates = [];
       this.emptyRun = this.goneRun = this.presentRun = 0;
       if (this.blockRun >= 2) {
@@ -213,7 +223,7 @@ export class Tracker {
       }
     }
     for (const c of this.candidates) if (!matched.has(c)) c.misses++;
-    this.candidates = this.candidates.filter((c) => c.misses < 2 || c.misses < c.hits);
+    this.candidates = this.candidates.filter((c) => c.misses < 3 || c.misses < c.hits * 2);
 
     const believable = (c: Candidate) =>
       c.changed
@@ -226,7 +236,8 @@ export class Tracker {
     let arrivals = this.candidates
       .filter((c) => believable(c) || (c.changed && c.hits >= 2))
       .sort((a, b) => b.confidence - a.confidence);
-    this.candidates = [];
+    // Another dart may have only just landed, and will not look new once this one is counted.
+    this.candidates = this.candidates.filter((c) => c.changed && c.hits === 1 && c.misses === 0);
 
     // A throw adds one dart, so if there are more new positions than that and a
     // known dart has vanished, it was knocked rather than thrown again.

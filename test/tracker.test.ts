@@ -135,3 +135,16 @@ test("darts left in the board are still waited for", () => {
   block(); frames(60, [A, B]);
   expect(take()).toEqual([]);
 });
+
+test("a dart picked up in only every other picture still counts", () => {
+  frames(5, [A]); take();
+  for (let i = 0; i < 5; i++) { frames(1, [A, at(60, 60, 0.5)]); frames(1, [A]); }
+  expect(take()).toEqual(["dart 60,60"]);
+});
+
+test("a dart landing just as another is counted is not forgotten", () => {
+  frames(3, [A]);
+  frames(1, [A, at(60, 60, 0.5)]); // counts A, and the picture is compared with this one from now on
+  frames(6, [at(A.pos[0], A.pos[1], 0.9, false), at(60, 60, 0.5, false)]);
+  expect(take()).toHaveLength(2);
+});
