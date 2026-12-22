@@ -1,0 +1,120 @@
+import { DART_CLASS, type Vec } from "./board";
+import { Calibration, type Crop } from "./calibration";
+import type { Detection } from "./detect";
+import { apply } from "./homography";
+import { Scene } from "./scene";
+import { Tracker, type TrackerEvent } from "./tracker";
+
+export interface Observation {
+  time: number;
+  crop: Crop;
+  /** Positions in camera pixels. */
+  detections: Detection[];
+  /** Small greyscale picture of `view()`, not of the crop. */
+  grid: Float32Array;
+}
+
+export type VisionStatus = "searching" | "measuring" | "watching" | "blocked";
+
+const STILL = 0.004; // fraction of the picture
+const BUSY = 0.08;
+const LOST_AFTER = 3000; // ms without the board before looking further afield
+const RELIGHT_AFTER = 3000;
+const CHANGE_RADIUS = 0.03; // of the crop, about 14 mm
+/**
+ * The detector's estimate of a tip shifts by a millimetre or two with how the
+ * picture is framed. Cycling through framings lets those errors average out.
+ */
+const FRAMINGS = [1, 1.12, 0.96, 1.2];
+const FIND_FRAMES = 4;
+const MEASURE_FRAMES = 8;
+
+/** Everything between raw detections and scoring events. Knows nothing about the game. */
+export class Vision {
+  readonly calibration = new Calibration();
+  readonly tracker = new Tracker();
+  status: VisionStatus = "searching";
+  private scene = new Scene();
+  private lastSeen = 0;
+  private lookWide = false;
+  private litSince: number | null = null;
+  private sceneCrop = "";
+  private frame = 0;
+
+  /** The area to examine next: the view, framed a little differently each time. */
+  nextCrop(width: number, height: number): Crop {
+    const v = this.view(width, height);
+    if (this.status === "searching" || this.lookWide) return v;
+    const size = v.size * FRAMINGS[this.frame % FRAMINGS.length];
+    return { x: v.x + (v.size - size) / 2, y: v.y + (v.size - size) / 2, size };
+  }
+
+  /** The part of the camera picture that holds the board. Steady between frames. */
+  view(width: number, height: number): Crop {
+    const size = Math.min(width, height);
+    const wide = { x: (width - size) / 2, y: (height - size) / 2, size };
+    return this.status === "searching" || this.lookWide || !this.calibration.toCamera
+      ? wide
+      : this.calibration.boardCrop(width, height);
+  }
+
+  observe(o: Observation, view: Crop): TrackerEvent[] {
+    this.frame++;
+    if (!this.lastSeen) this.lastSeen = o.time;
+    const landmarks = o.detections.filter((d) => d.cls !== DART_CLASS);
+
+    if (this.status === "searching" || this.status === "measuring") {
+      // First find the board in the wide view, then measure it precisely close up.
+      if (this.calibration.update(landmarks, o.crop, this.status === "searching" ? FIND_FRAMES : MEASURE_FRAMES, true)) {
+        this.status = this.status === "searching" ? "measuring" : "watching";
+        this.lastSeen = o.time;
+        this.lookWide = false;
+      } else if (this.status === "measuring" && o.time - this.lastSeen > 2 * LOST_AFTER) {
+        this.status = "searching";
+      }
+      return [];
+    }
+
+    const visible = this.calibration.visible(landmarks, o.crop);
+    if (visible >= 4) this.lastSeen = o.time;
+    const lost = o.time - this.lastSeen > LOST_AFTER;
+    if (visible < 4 && this.calibration.update(landmarks, o.crop, FIND_FRAMES)) {
+      this.status = "measuring"; // the phone or board moved
+      this.lastSeen = o.time;
+      this.lookWide = false;
+      return [];
+    }
+    // Alternate in runs long enough for a new position to be confirmed.
+    this.lookWide = lost && Math.floor((o.time - this.lastSeen) / LOST_AFTER) % 2 === 1;
+
+    const key = `${view.x}|${view.y}|${view.size}`;
+    if (key !== this.sceneCrop) {
+      this.scene.reset();
+      this.sceneCrop = key;
+    }
+    this.scene.update(o.grid);
+    const still = this.scene.motion < STILL;
+    const blocked = visible < 4 || (this.scene.changed > BUSY && !still);
+    this.status = blocked ? "blocked" : "watching";
+
+    // A lasting change with the board in plain sight is the lighting.
+    if (still && !blocked && this.scene.changed > BUSY) {
+      this.litSince ??= o.time;
+      if (o.time - this.litSince > RELIGHT_AFTER) this.scene.setReference();
+    } else this.litSince = null;
+
+    const events = this.tracker.update({
+      time: o.time,
+      blocked,
+      still,
+      darts: o.detections.filter((d) => d.cls === DART_CLASS).map((d) => ({
+        pos: apply(this.calibration.toBoard!, d.pos),
+        confidence: d.confidence,
+        changed: this.scene.changedNear(
+          [(d.pos[0] - view.x) / view.size, (d.pos[1] - view.y) / view.size] as Vec, CHANGE_RADIUS),
+      })),
+    });
+    if (events.length) this.scene.setReference();
+    return events;
+  }
+}

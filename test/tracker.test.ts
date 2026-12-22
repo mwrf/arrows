@@ -1,0 +1,103 @@
+import { beforeEach, expect, test } from "vitest";
+import type { Vec } from "../src/board";
+import { Tracker, type DartSighting, type TrackerEvent } from "../src/tracker";
+
+let t: Tracker, now: number, log: string[], last: TrackerEvent[];
+const at = (x: number, y: number, confidence = 0.8, changed = true): DartSighting => ({ pos: [x, y], confidence, changed });
+const frames = (n: number, darts: DartSighting[], o: { blocked?: boolean; still?: boolean } = {}) => {
+  for (let i = 0; i < n; i++) {
+    now += 300;
+    last = t.update({ time: now, blocked: false, still: true, darts, ...o });
+    for (const e of last) log.push(e.type === "dart" ? `dart ${(e.pos as Vec).map(Math.round)}` : e.type);
+  }
+};
+const block = (n = 6) => frames(n, [], { blocked: true, still: false });
+const take = () => { const l = log; log = []; return l; };
+
+const A = at(10, -100), B = at(60, 60), C = at(-80, 20);
+beforeEach(() => {
+  t = new Tracker(); now = 0; log = [];
+  frames(12, []);
+  expect(take()).toEqual(["ready"]);
+});
+
+test("a normal turn of three darts, collected", () => {
+  frames(5, [A]); frames(5, [A, B]); frames(5, [A, B, C]);
+  expect(take()).toEqual(["dart 10,-100", "dart 60,60", "dart -80,20"]);
+  t.finishTurn();
+  frames(10, [A, B, C]); block(); frames(5, [B]); block(3); frames(3, []);
+  expect(take()).toEqual([]);
+  frames(1, []);
+  expect(take()).toEqual(["ready"]);
+});
+
+test("flicker, movement and one-frame ghosts are ignored", () => {
+  frames(1, [A]); frames(4, []);
+  frames(6, [A], { still: false });
+  expect(take()).toEqual([]);
+  for (let i = 0; i < 8; i++) frames(1, i % 3 ? [at(10 + (i % 2) * 3, -100)] : []);
+  expect(take()).toHaveLength(1);
+});
+
+test("double sightings of one dart count once", () => {
+  frames(4, [A, at(16, -108, 0.5), at(40, -120, 0.26)]);
+  // Counting a dart makes this picture the new reference, so nothing is "changed" any more.
+  frames(20, [A, at(16, -108, 0.5, false), at(40, -120, 0.26, false)]);
+  expect(take()).toEqual(["dart 10,-100"]);
+});
+
+test("a second dart close to the first counts", () => {
+  frames(5, [A]);
+  frames(5, [{ ...A, changed: false }, at(19, -100, 0.5)]);
+  expect(take()).toHaveLength(2);
+});
+
+test("a knocked dart is not counted twice", () => {
+  frames(5, [A]);
+  frames(6, [at(22, -92), at(-5, -104)]);
+  expect(take()).toHaveLength(2);
+});
+
+test("a dart hiding another still counts as a throw", () => {
+  frames(5, [A]);
+  frames(6, [at(25, -110)]);
+  expect(take()).toHaveLength(2);
+  block(2); frames(6, [at(25, -110)]); // someone walks past
+  expect(take()).toEqual([]);
+});
+
+test("a ghost where nothing changed is ignored unless strong and lasting", () => {
+  frames(5, [A]); take();
+  frames(20, [A, at(50, 50, 0.4, false)]);
+  expect(take()).toEqual([]);
+  frames(9, [A, at(-50, 50, 0.8, false)]);
+  expect(take()).toEqual(["dart -50,50"]);
+});
+
+test("collecting early ends the turn", () => {
+  frames(5, [A]); take();
+  block(); frames(4, []);
+  expect(take()).toEqual(["collected"]);
+  frames(4, []);
+  expect(take()).toEqual(["ready"]);
+});
+
+test("walking past mid-turn does not end it", () => {
+  frames(5, [A]); take();
+  block(); frames(5, [A]); frames(5, [A, B]);
+  expect(take()).toEqual(["dart 60,60"]);
+});
+
+test("three misses count when the player walks up, but a passing shadow does not", () => {
+  frames(5, []); block(2); frames(6, []);
+  expect(take()).toEqual([]);
+  frames(25, []); block(8); frames(4, []);
+  expect(take()).toEqual(["collected"]);
+});
+
+test("a dart entered by hand is not found again", () => {
+  frames(5, [A]); take();
+  t.dartAddedByHand();
+  frames(20, [A, at(-50, 50, 0.8, false)]);
+  expect(take()).toEqual([]);
+});

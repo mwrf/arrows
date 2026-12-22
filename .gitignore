@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vercel/
+# Third-party model, licensed for personal use only: never commit it.
+public/model/
+*.pt
+*.onnx
+e2e/out/
+public/ort/
+__pycache__/
