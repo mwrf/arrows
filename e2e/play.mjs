@@ -34,7 +34,7 @@ async function game(setup, size = { width: 390, height: 844 }) {
 const pick = (page, text) => page.locator("fieldset label", { hasText: text }).click();
 async function shot(page, name) {
   await page.screenshot({ path: `e2e/out/${name}.png` });
-  const cut = await page.evaluate(() => [...document.querySelectorAll("#app :is(button, input:not([type=file]), h1, h2, p, output, canvas), #app article strong")]
+  const cut = await page.evaluate(() => [...document.querySelectorAll("#app :is(button, input:not([type=file]), h1, h2, p, output, canvas, .out li), #app article strong")]
     .filter((e) => !e.closest(".sheet") === !document.querySelector(".sheet"))
     .filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth + 1 || r.left < -1 || r.bottom > innerHeight + 1 || r.top < -1 || e.scrollWidth > e.clientWidth + 1; })
     .map((e) => e.outerHTML.slice(0, 80)));
@@ -72,7 +72,9 @@ async function shot(page, name) {
   await g.page.getByText("Play again").click();
   assert.deepEqual(await g.left(), [101, 101]);
   assert.equal(await g.active(), "Bo");
-  assert.ok((await g.page.evaluate(() => window.said)).some((s) => s.startsWith("Game shot, Ann")));
+  const said = await g.page.evaluate(() => window.said);
+  assert.ok(said.some((s) => s.startsWith("And the match, Ann")), said.join("|"));
+  assert.ok(said.some((s) => s.includes("you require")), said.join("|"));
 }
 // One player, 301, any finish, with a correction by hand. Landscape.
 {

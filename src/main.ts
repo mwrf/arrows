@@ -1,7 +1,9 @@
 import "@fontsource/barlow-condensed/500.css";
 import "@fontsource/barlow-condensed/700.css";
 import "./style.css";
-import { DART_CLASS, DOUBLE_OUTER, label, NUMBERS, scoreAt, spoken, type Dart, type Vec } from "./board";
+import { DART_CLASS, DOUBLE_OUTER, label, NUMBERS, scoreAt, type Dart, type Vec } from "./board";
+import { callBust, callThrow, callTotal, callWin } from "./caller";
+import { checkout } from "./checkout";
 import { closeVideo, Detector, openCamera, openRecording } from "./camera";
 import type { Detection } from "./detect";
 import { Game, type GameConfig } from "./game";
@@ -272,6 +274,13 @@ function updateStatus() {
   if (el) el.textContent = statusText();
 }
 
+/** How to finish from here: with the darts still in hand, or a full turn for whoever is waiting. */
+function outRoute(g: Game, player: number, left: number): string {
+  const inHand = player === g.turn.player && g.outcome === "open" ? 3 - g.turn.darts.length : 3;
+  const route = checkout(left, inHand, g.config.doubleOut);
+  return route ? `<ul class="out" aria-label="To finish">${route.map((d) => `<li>${label(d)}</li>`).join("")}</ul>` : "";
+}
+
 function showPlay() {
   screen = "play";
   const g = game!;
@@ -284,6 +293,7 @@ function showPlay() {
           <article class="${i === g.turn.player ? "active" : ""}">
             <h2>${esc(p.name)}</h2>
             <strong>${p.remaining}</strong>
+            ${outRoute(g, i, p.remaining)}
             <p>${p.thrown} ${p.thrown === 1 ? "dart" : "darts"}, average ${p.average.toFixed(1)}</p>
           </article>`).join("")}
       </div>
@@ -337,7 +347,7 @@ function change(edit: () => void) {
   const after = game!.outcome;
   if (after !== "open") {
     vision.tracker.finishTurn();
-    if (after === "win") voice.say("Game shot");
+    if (after === "win") voice.call(callWin(game!.config.players[game!.turn.player]));
   } else if (before !== "open" && turn === game!.turn) vision.tracker.resumeTurn();
   editing = null;
   showPlay();
@@ -349,15 +359,14 @@ function onEvent(e: TrackerEvent) {
     const dart = scoreAt(e.pos);
     log("dart", { read: label(dart), mm: e.pos.map(Math.round) });
     if (!g.add(dart)) return;
-    voice.say(spoken(dart));
     if (g.outcome !== "open") {
       vision.tracker.finishTurn();
-      voice.say(g.outcome === "win" ? `Game shot, ${g.config.players[g.turn.player]}` : g.outcome === "bust" ? "Bust" : String(g.turnTotal));
+      voice.call(g.outcome === "win" ? callWin(g.config.players[g.turn.player]) : g.outcome === "bust" ? callBust() : callTotal(g.turnTotal));
     }
   } else if (e.type === "collected") {
     log("collected", { darts: g.turn.darts.map(label), ...vision.tracker.lastTurn });
     if (g.winner !== null) return;
-    voice.say(g.turnTotal ? String(g.turnTotal) : "No score");
+    voice.call(callTotal(g.turnTotal));
     g.endTurn();
     editing = null;
   } else if (g.winner === null) {
@@ -367,7 +376,7 @@ function onEvent(e: TrackerEvent) {
     }
     if (g.turn.darts.length === 0) {
       const p = g.players()[g.turn.player];
-      voice.say(`${p.name}, ${p.remaining}`);
+      voice.call(callThrow(p.name, p.remaining, !!checkout(p.remaining, 3, g.config.doubleOut), g.turns.length === 1));
     }
   }
   if (screen === "play") showPlay();

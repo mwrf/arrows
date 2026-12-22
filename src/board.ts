@@ -44,12 +44,6 @@ export function label(d: Dart): string {
   return ["", "", "D", "T"][d.multiplier] + d.segment;
 }
 
-export function spoken(d: Dart): string {
-  if (d.segment === 0) return "miss";
-  if (d.segment === 25) return d.multiplier === 2 ? "bullseye" : "twenty five";
-  return ["", "", "double ", "treble "][d.multiplier] + d.segment;
-}
-
 /**
  * Detector classes that mark the board. Each is where the wire on the
  * anticlockwise side of a segment meets the outside of the double ring.
