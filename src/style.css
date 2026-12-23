@@ -169,30 +169,6 @@ table { border-collapse: collapse; width: 100%; font-size: 1.35rem; }
 caption, th { text-align: left; } caption { color: var(--dim); font-size: 1.15rem; }
 td { text-align: right; font-weight: 700; } th { font-weight: 500; overflow-wrap: anywhere; }
 
-/* scoring by hand: the board takes the place of the camera */
-.turn [aria-pressed="true"] { background: var(--gold); color: var(--ink); }
-.turn i { font-style: normal; font-weight: 500; }
-.hand.play { grid-template: "scores" minmax(0, 1fr) "turn" auto "status" auto "face" auto "nav" auto / minmax(0, 1fr); }
-.hand .face { grid-area: face; width: min(100%, 52dvh); margin: auto; }
-.hand nav { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.hand nav button { padding: 0 4px; }
-.hand .turn button { height: 52px; font-size: 1.8rem; }
-.hand .turn button:disabled { opacity: 0.6; }
-.hand .status { font-size: 1.25rem; }
-.hand .scores { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.hand .scores article { padding: 8px 10px; }
-.hand .scores h2 { font-size: 1.25rem; text-align: center; }
-.hand .scores strong { inset: 1.6rem 4px 0; font-size: min(48cqw, 62cqh); }
-.hand .scores p { inset: auto 0 6px; text-align: center; font-size: 1rem; }
-.hand:is(.n3, .n4) .scores p { display: none; }
-.hand:is(.n3, .n4) .scores { gap: 6px; }
-.hand:is(.n3, .n4) .scores article { padding: 8px 4px; }
-.hand:is(.n3, .n4) .scores h2 { font-size: min(1.25rem, 24cqw); }
-@container (max-height: 120px) { .hand .scores p { display: none; } }
-@media (orientation: landscape) {
-  .hand.play { grid-template: "scores face" minmax(0, 1fr) "turn face" auto "status face" auto "nav face" auto / minmax(0, 1fr) auto; }
-  .hand .face { width: min(calc(100dvh - 24px), 56vw); }
-}
 @media (orientation: landscape) and (max-height: 500px) {
   .sheet { padding: 8px; }
   .sheet > div { width: min(100%, 700px); padding: 12px 16px; gap: 8px; }

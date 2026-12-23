@@ -21,7 +21,7 @@ await page.route("**/api/log", async (route) => {
 });
 await page.goto(`http://localhost:${port}`);
 console.log("isolated:", await page.evaluate(() => crossOriginIsolated));
-await page.getByRole("button", { name: "Score with the camera" }).click();
+await page.getByRole("button", { name: "Game on" }).click();
 await page.waitForSelector(".play", { timeout: 60000 });
 console.log("board found");
 

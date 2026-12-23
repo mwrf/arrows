@@ -8,7 +8,7 @@ export interface Saved {
   names?: string[];
   muted?: boolean;
   /** A game that was left unfinished. */
-  game?: { config: GameConfig; turns: Turn[]; wins: number[]; byHand: boolean } | null;
+  game?: { config: GameConfig; turns: Turn[]; wins: number[] } | null;
 }
 
 const KEY = "arrows";

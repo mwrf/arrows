@@ -1,14 +1,13 @@
 # Arrows
 
 A phone web app that watches a dartboard and keeps score by itself. 501, 301 and
-101, for one to four players, finishing on a double or on any dart. Without a stand
-for the phone, darts can be tapped in on a drawn board instead.
+101, for one to four players, finishing on a double or on any dart.
 
 ## Using it
 
 1. Stand the phone on something solid, with the whole board filling the picture.
    A little to one side works best. It must not move during play.
-2. Choose a game and tap **Score with the camera**. Play starts once the board is found.
+2. Choose a game and tap **Game on**. Play starts once the board is found.
 3. Throw. Each dart is scored and spoken as it lands. Take the darts out and the
    next turn starts.
 
@@ -48,11 +47,6 @@ video. It needs Playwright, a build, and the video from `e2e/make_video.py`.
 | `src/main.ts`, `src/face.ts` | Screens, and the dartboard to tap |
 | `src/saved.ts` | Names, settings and the unfinished game, kept on the phone |
 | `src/log.ts`, `api/log.js` | Text reports to the Vercel logs |
-
-## The edition without a camera
-
-`npm run build:hand` makes `dist-hand`: scoring by hand only, without the detector,
-its runtime or any reports, so it can be offered to anyone.
 
 ## The detector
 

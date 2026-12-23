@@ -9,7 +9,7 @@ beforeEach(() => {
 const config = { start: 501 as const, players: ["A", "B"], doubleOut: true, first: 0 };
 
 test("keeps a game, and changes one thing without losing the rest", () => {
-  save({ names: ["A", "B"], game: { config, turns: [{ player: 0, darts: [] }], wins: [1, 0], byHand: true } });
+  save({ names: ["A", "B"], game: { config, turns: [{ player: 0, darts: [] }], wins: [1, 0] } });
   save({ muted: true });
   expect(load()).toMatchObject({ muted: true, names: ["A", "B"], game: { wins: [1, 0] } });
 });

@@ -22,7 +22,7 @@ async function game(setup, size = { width: 390, height: 844 }) {
   });
   await page.goto("http://localhost:5199");
   await setup(page);
-  await page.getByRole("button", { name: "Score with the camera" }).click();
+  await page.getByRole("button", { name: "Game on" }).click();
   await page.waitForSelector(".play");
   const send = (e) => page.evaluate((e) => window.h.event(e), e);
   return {
@@ -164,54 +164,30 @@ for (const [name, size] of [["four", { width: 390, height: 844 }], ["four-wide",
   await g.page.getByText("Remove").click();
   await g.page.getByText("Built-in tune").waitFor();
 }
-// By hand: tap the board, change a dart, undo, leave and carry on where it was left.
-for (const [name, size, players] of [["hand", { width: 390, height: 844 }, 2], ["hand-small", { width: 320, height: 568 }, 4], ["hand-wide", { width: 844, height: 390 }, 3], ["hand-tablet", { width: 820, height: 1180 }, 2]]) {
-  const page = await browser.newPage({ viewport: size, deviceScaleFactor: 2 });
-  page.on("pageerror", (e) => { throw e; });
-  await page.addInitScript(() => { window.said = []; speechSynthesis.speak = (u) => { window.said.push(u.text); setTimeout(() => u.onend?.(), 20); }; });
-  await page.goto("http://localhost:5199");
-  if (name !== "hand") await page.screenshot({ path: `e2e/out/start-${name}.png` });
-  const tap = async (...darts) => { for (const d of darts) await page.getByRole("button", { name: d, exact: true }).click(); };
-  const left = async () => (await page.locator(".scores strong").allTextContents()).map(Number);
-  const active = () => page.locator(".active h2").evaluate((h) => h.firstChild.textContent);
-  const start = Array(players).fill(101);
-  await pick(page, "101"); await pick(page, String(players));
-  await tap("Score by hand");
-  await tap("Treble 20");
-  await shot(page, name);
-  await page.locator("[data-dart='0']").click();
-  await tap("20", "1");
-  assert.deepEqual(await left(), [80, ...start.slice(1)]);
-  await tap("Miss");
-  assert.equal(await active(), "Player 1"); // the total stays up for a moment
-  await tap("Undo", "Miss");
-  await page.waitForFunction(() => document.querySelector(".active h2").textContent === "Player 2");
-  await tap("Treble 19", "20", "Double 12"); // leaves nothing: 57 + 20 + 24
-  assert.equal(await page.locator("[role=dialog] h2").textContent(), "Player 2 wins");
-  await shot(page, `${name}-win`);
-  await tap("Undo last dart");
-  assert.equal((await left())[1], 24);
-  await page.reload();
-  await page.getByText("Carry on your game").click();
-  assert.equal((await left())[1], 24);
-  await tap("Leave");
-  await page.screenshot({ path: `e2e/out/resume-${name}.png` });
-  await page.getByText("Carry on your game").click();
-  await tap("Double 12", "Next leg");
-  assert.equal(await active(), "Player 2");
-  await tap("Treble 20", "Treble 20"); // bust
-  await tap("5"); // straight on to the next player without waiting
-  assert.equal(await active(), players > 2 ? "Player 3" : "Player 1");
-  assert.equal((await left())[players > 2 ? 2 : 0], 96);
-  assert.ok((await page.evaluate(() => window.said)).some((s) => s.startsWith("And the first leg, Player 2")));
-  await page.close();
+// Left or refreshed in the middle of a leg: the game can be carried on, with legs kept.
+{
+  const g = await game(async (p) => { await pick(p, "101"); await pick(p, "3"); });
+  await g.ready();
+  await g.throw("T20", "S1", "D20");
+  await g.page.getByText("Next leg").click();
+  await g.ready();
+  await g.throw("T20");
+  for (const away of [() => g.page.reload(), () => g.page.getByRole("button", { name: "Leave" }).click()]) {
+    await away();
+    await shot(g.page, "resume");
+    await g.page.getByText("Carry on your game").click();
+    await g.page.waitForSelector(".play");
+    assert.deepEqual(await g.left(), [101, 41, 101]);
+    assert.equal(await g.active(), "Player 2");
+    assert.deepEqual(await g.page.locator(".scores h2 b").allTextContents(), ["1", "0", "0"]);
+  }
 }
 // Camera refused: a clear message, back at the start.
 {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("", "NotAllowedError")); });
   await page.goto("http://localhost:5199");
-  await page.getByRole("button", { name: "Score with the camera" }).click();
+  await page.getByRole("button", { name: "Game on" }).click();
   assert.match(await page.locator("[role=alert]").textContent(), /blocked/);
 }
 console.log("PASS play");
