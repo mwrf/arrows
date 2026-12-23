@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:hand": "tsc --noEmit && VITE_CAMERA=off vite build --outDir dist-hand",
     "preview": "vite preview",
     "test": "vitest run test",
-    "e2e": "node e2e/play.mjs && node e2e/vision.mjs",
+    "e2e": "node e2e/play.mjs && npm run build:hand && node e2e/hand.mjs && node e2e/vision.mjs",
     "model": "bash scripts/get-model.sh",
     "prebuild": "npm run model"
   },

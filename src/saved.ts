@@ -15,7 +15,11 @@ const KEY = "arrows";
 
 export function load(): Saved {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
+    const s: Saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
+    // A game kept by some other version must never stop the page from opening.
+    const g = s.game, n = g?.config?.players?.length;
+    if (g && !(n && g.wins?.length === n && g.turns?.length && g.turns.every((t) => t.player < n && Array.isArray(t.darts)))) delete s.game;
+    return s;
   } catch { return {}; }
 }
 

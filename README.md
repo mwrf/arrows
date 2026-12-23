@@ -49,6 +49,11 @@ video. It needs Playwright, a build, and the video from `e2e/make_video.py`.
 | `src/saved.ts` | Names, settings and the unfinished game, kept on the phone |
 | `src/log.ts`, `api/log.js` | Text reports to the Vercel logs |
 
+## The edition without a camera
+
+`npm run build:hand` makes `dist-hand`: scoring by hand only, without the detector,
+its runtime or any reports, so it can be offered to anyone.
+
 ## The detector
 
 Dart and board detection uses the model from

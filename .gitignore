@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-hand/
 .vercel/
 # Third-party model, licensed for personal use only: never commit it.
 public/model/

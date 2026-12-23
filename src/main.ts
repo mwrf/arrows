@@ -21,6 +21,8 @@ const video = document.querySelector<HTMLVideoElement>("#video")!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const $ = <T extends HTMLElement>(q: string) => app.querySelector<T>(q);
 
+/** False in the edition without the detector, which may not be given to the public. */
+const CAMERA = import.meta.env.VITE_CAMERA !== "off";
 const MOST_PLAYERS = 4;
 const remembered = load();
 let config: GameConfig = { start: remembered.start ?? 501, players: [], doubleOut: remembered.doubleOut ?? true, first: 0 };
@@ -54,7 +56,7 @@ function play(next: Game, hand: boolean) {
   config = next.config;
   editing = null;
   byHand = hand;
-  if (hand) startByHand();
+  if (!CAMERA || hand) startByHand();
   else void begin();
 }
 
@@ -76,7 +78,7 @@ function showStart(error = "") {
   const waiting = left && new Game(left.config, left.turns, left.wins);
   app.innerHTML = `
     <form class="start">
-      <header>${pictureBoard()}<h1>Arrows</h1><p>Point your phone at the dartboard. It keeps score.</p></header>
+      <header>${pictureBoard()}<h1>Arrows</h1><p>${CAMERA ? "Point your phone at the dartboard. It keeps score." : "Tap where each dart landed. It does the sums."}</p></header>
       ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
       ${waiting ? `<button type="button" class="resume" data-resume><b>Carry on your game</b>
         <span>${waiting.players().map((p) => `${esc(p.name)} ${p.remaining}`).join(", ")}</span></button>` : ""}
@@ -88,8 +90,8 @@ function showStart(error = "") {
         <input name="p${i}" maxlength="14" autocomplete="off" enterkeyhint="done" aria-label="Player ${i + 1} name" placeholder="Player ${i + 1}" value="${esc(n)}" ${i < playerCount ? "" : "hidden"}>`).join("")}
       </div>
       <div class="go">
-        <button class="primary" type="submit" value="camera">Score with the camera</button>
-        <button type="submit" value="hand">Score by hand</button>
+        ${CAMERA ? `<button class="primary" type="submit" value="camera">Score with the camera</button>
+        <button type="submit" value="hand">Score by hand</button>` : `<button class="primary" type="submit" value="hand">Game on</button>`}
       </div>
       <details ${optionsOpen ? "open" : ""}><summary>Options</summary><div>
         <fieldset><legend>Finish on</legend>
@@ -98,9 +100,9 @@ function showStart(error = "") {
           <button type="button" data-song="try">${song.playing ? "Stop" : "Listen"}</button>
           <label class="button">Choose<input type="file" name="song" accept="audio/*" aria-label="Choose a song for the winner"></label>
           ${song.name ? `<button type="button" data-song="remove">Remove</button>` : ""}</div>
-        <label class="quiet">${recording ? esc(recording.name) : "Use a recorded video instead of the camera"}
+        ${CAMERA ? `<label class="quiet">${recording ? esc(recording.name) : "Use a recorded video instead of the camera"}
           <input type="file" accept="video/*"></label>
-        <p class="note">The camera picture never leaves your phone.</p>
+        <p class="note">The camera picture never leaves your phone.</p>` : ""}
       </div></details>
     </form>`;
   const form = $<HTMLFormElement>("form")!;
@@ -135,7 +137,7 @@ function showStart(error = "") {
       showStart();
     };
   });
-  form.querySelector<HTMLInputElement>("[type=file][accept^=video]")!.onchange = (e) => {
+  if (CAMERA) form.querySelector<HTMLInputElement>("[type=file][accept^=video]")!.onchange = (e) => {
     recording = (e.target as HTMLInputElement).files?.[0] ?? null;
     read();
     showStart();
@@ -166,6 +168,7 @@ async function update() {
 const MARKERS = ["20", "3", "11", "6", "dart", "9", "15"]; // by detector class
 
 async function begin() {
+  if (!CAMERA) return;
   const mine = ++run;
   vision = new Vision();
   seen = [];
