@@ -170,7 +170,7 @@ export class Vision {
           [(d.pos[0] - view.x) / view.size, (d.pos[1] - view.y) / view.size] as Vec, CHANGE_RADIUS),
       })),
     });
-    if (events.length) {
+    if (events.some((e) => e.type !== "settled")) {
       this.scene.setReference();
       this.trusted = true;
     }

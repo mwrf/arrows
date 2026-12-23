@@ -106,6 +106,20 @@ async function shot(page, name) {
   const lasted = (Date.now() - began) / 1000;
   assert.ok(lasted > 9 && lasted < 11, `the song lasted ${lasted} s`);
 }
+// A longer look at a dart puts its score right, but never over what a person entered.
+{
+  const g = await game(async (p) => { await pick(p, "101"); });
+  await g.ready();
+  await g.throw("S20");
+  await g.page.evaluate(() => Object.defineProperty(window.h.vision.tracker, "count", { get: () => 1 }));
+  const settle = (from, pos) => g.page.evaluate((e) => window.h.event(e), { type: "settled", index: 0, from, pos });
+  await settle([0, -130], [0, -105]);
+  assert.deepEqual(await g.left(), [41, 101]);
+  await g.page.locator("[data-dart='0']").click();
+  await g.page.getByRole("button", { name: "5", exact: true }).click();
+  await settle([0, -105], [0, -130]);
+  assert.deepEqual(await g.left(), [96, 101]);
+}
 // The smallest common phone, two players, both ways up.
 for (const [name, size] of [["small", { width: 320, height: 568 }], ["small-wide", { width: 568, height: 320 }]]) {
   const g = await game(async (p) => {}, size);

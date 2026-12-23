@@ -7,19 +7,23 @@ const SAME_TIP = 9; // px of the 800 px input
 
 export interface Detection { cls: number; confidence: number; pos: Vec }
 
-const DARK_PICTURE = 25; // average brightness, 0-255
-const BRIGHTEN = 0.7;
+const BRIGHTEST = 0.98; // fraction of the picture below this level, so a small glare does not count
+const WANTED = 230; // of 255
+const MOST = 8;
 
-/**
- * Gamma to apply before detection. Brightening helps the detector only when the
- * picture is very dark; in ordinary light it finds fewer darts.
- */
-export function gammaFor(grid: Float32Array): number {
-  return grid.reduce((s, v) => s + v, 0) / grid.length < DARK_PICTURE ? BRIGHTEN : 1;
+/** How much to multiply a dark picture by. The detector loses darts, and imagines others, in poor light. */
+export function gainFor(rgba: Uint8ClampedArray): number {
+  const count = new Uint32Array(256);
+  let n = 0;
+  for (let i = 0; i < rgba.length; i += 28, n++) count[Math.max(rgba[i], rgba[i + 1], rgba[i + 2])]++;
+  let level = 0;
+  for (let below = count[0]; below < n * BRIGHTEST && level < 255; ) below += count[++level];
+  return Math.min(MOST, Math.max(1, WANTED / Math.max(1, level)));
 }
 
-export function toTensor(rgba: Uint8ClampedArray, gamma = 1): Float32Array {
-  const level = Float32Array.from({ length: 256 }, (_, v) => (v / 255) ** gamma);
+export function toTensor(rgba: Uint8ClampedArray): Float32Array {
+  const gain = gainFor(rgba);
+  const level = Float32Array.from({ length: 256 }, (_, v) => Math.min(1, (v / 255) * gain));
   const n = INPUT * INPUT, out = new Float32Array(n * 3);
   for (let i = 0, j = 0; i < n; i++, j += 4) {
     out[i] = level[rgba[j]];

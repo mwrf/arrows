@@ -2,13 +2,14 @@ import { beforeEach, expect, test } from "vitest";
 import type { Vec } from "../src/board";
 import { Tracker, type DartSighting, type TrackerEvent } from "../src/tracker";
 
+let settled: Extract<TrackerEvent, { type: "settled" }>[];
 let t: Tracker, now: number, log: string[], last: TrackerEvent[];
 const at = (x: number, y: number, confidence = 0.8, changed = true): DartSighting => ({ pos: [x, y], confidence, changed });
 const frames = (n: number, darts: DartSighting[], o: { blocked?: boolean; still?: boolean } = {}) => {
   for (let i = 0; i < n; i++) {
     now += 300;
     last = t.update({ time: now, blocked: false, still: true, darts, ...o });
-    for (const e of last) log.push(e.type === "dart" ? `dart ${(e.pos as Vec).map(Math.round)}` : e.type);
+    for (const e of last) if (e.type === "settled") settled.push(e); else log.push(e.type === "dart" ? `dart ${(e.pos as Vec).map(Math.round)}` : e.type);
   }
 };
 const block = (n = 6) => frames(n, [], { blocked: true, still: false });
@@ -16,7 +17,7 @@ const take = () => { const l = log; log = []; return l; };
 
 const A = at(10, -100), B = at(60, 60), C = at(-80, 20);
 beforeEach(() => {
-  t = new Tracker(); now = 0; log = [];
+  t = new Tracker(); now = 0; log = []; settled = [];
   frames(12, []);
   expect(take()).toEqual(["ready"]);
 });
@@ -224,4 +225,15 @@ test("the turn goes on when someone passes and a dart is seen a little way off",
 test("a short interruption does not lose a dart that has just landed", () => {
   frames(2, [A]); block(3); frames(2, [A]);
   expect(take()).toEqual(["dart 10,-100"]);
+});
+
+test("a counted dart is measured for longer, and unsure sightings count for less", () => {
+  frames(4, [at(10, -101)]);
+  expect(take()).toEqual(["dart 10,-101"]);
+  for (let i = 0; i < 6; i++) { frames(1, [at(10, -97, 0.9)]); frames(1, [at(12, -101, 0.2)]); }
+  expect(take()).toEqual([]);
+  expect(settled).toHaveLength(1);
+  expect(settled[0]).toMatchObject({ index: 0, from: [10, -101] });
+  expect(settled[0].pos[1]).toBeCloseTo(-98.6, 0);
+  expect(settled[0].pos[0]).toBeLessThan(10.2);
 });

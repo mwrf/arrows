@@ -482,7 +482,19 @@ function celebrate() {
 
 function onEvent(e: TrackerEvent) {
   const g = game!;
-  if (e.type === "dart") {
+  if (e.type === "settled") {
+    // Only while the turn is open, and not over a dart someone has put right by hand.
+    const was = g.turn.darts[e.index], now = scoreAt(e.pos);
+    if (!was || g.outcome !== "open" || g.turn.darts.length !== vision.tracker.count ||
+      label(was) !== label(scoreAt(e.from)) || label(was) === label(now)) return;
+    log("settled", { from: label(was), to: label(now), mm: e.pos.map(Math.round) });
+    g.correct(e.index, now);
+    if (g.outcome as string !== "open") {
+      vision.tracker.finishTurn();
+      if (g.outcome as string === "win") celebrate();
+      else callResult();
+    }
+  } else if (e.type === "dart") {
     const dart = scoreAt(e.pos);
     log("dart", { read: label(dart), mm: e.pos.map(Math.round) });
     if (!g.add(dart)) return;

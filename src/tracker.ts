@@ -20,12 +20,21 @@ export interface TrackerFrame {
 
 export type TrackerEvent =
   | { type: "dart"; pos: Vec }
+  /** A longer look at the dart that was counted at `from`, the `index`th of this turn. */
+  | { type: "settled"; index: number; from: Vec; pos: Vec }
   /** The darts were pulled out, or a turn of misses was walked up to. */
   | { type: "collected" }
   /** The board is empty and the next turn can start. */
   | { type: "ready" };
 
 const dist = (a: Vec, b: Vec) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+/** Confident sightings are the accurate ones, so they count for more. */
+function average(a: { pos: Vec; weight: number }, s: DartSighting): void {
+  const w = s.confidence ** 2;
+  a.weight += w;
+  a.pos = [a.pos[0] + ((s.pos[0] - a.pos[0]) * w) / a.weight, a.pos[1] + ((s.pos[1] - a.pos[1]) * w) / a.weight];
+}
 
 const SEEN = 0.25; // lowest confidence for a new dart
 const WEAK = 0.13; // a new dart the detector is unsure of: counts if the picture changed there and it stays
@@ -39,6 +48,7 @@ const CONFIRM = 4; // frames, one of each framing
 const CONFIRM_UNCHANGED = 8;
 const CONFIRM_WEAK = 8;
 const EARLIER = 3; // frames: long enough before another dart to be a throw of its own
+const SETTLED = 16; // sightings: four of each framing
 const CLEAR = 4;
 const GONE_UNCHANGED = 12; // frames to believe a dart is gone when the picture says otherwise
 const HOLD = 5; // frames: a shorter interruption does not start the count of a new dart again
@@ -59,6 +69,8 @@ interface Candidate {
   hits: number;
   misses: number;
   confidence: number;
+  /** Sum of the squares of the confidences, by which its position is averaged. */
+  weight: number;
   changed: boolean;
 }
 
@@ -68,6 +80,8 @@ export class Tracker {
   private darts: Vec[] = [];
   /** Frames each of them was seen in. */
   private dartFrames: Set<number>[] = [];
+  /** Their positions, still being averaged. */
+  private better: { pos: Vec; weight: number; hits: number }[] = [];
   private candidates: Candidate[] = [];
   private needBlock = false;
   private turnStart = 0;
@@ -244,6 +258,7 @@ export class Tracker {
     this.state = "armed";
     this.darts = [];
     this.dartFrames = [];
+    this.better = [];
     this.walkedUp = null;
     this.manual = false;
     this.turnStart = f.time;
@@ -256,12 +271,16 @@ export class Tracker {
       .flatMap((d, i) => sightings.map((s, j) => ({ i, j, d: dist(d, s.pos) })))
       .filter((p) => p.d < SAME)
       .sort((a, b) => a.d - b.d);
+    const settled: TrackerEvent[] = [];
     const usedDart = new Set<number>(), usedSighting = new Set<number>();
     for (const { i, j } of pairs) {
       if (usedDart.has(i) || usedSighting.has(j)) continue;
       usedDart.add(i);
       this.dartFrames[i].add(this.frame);
       usedSighting.add(j);
+      const b = this.better[i];
+      average(b, sightings[j]);
+      if (++b.hits === SETTLED) settled.push({ type: "settled", index: i, from: this.darts[i], pos: b.pos });
     }
     const fresh = sightings.filter((s, j) => !usedSighting.has(j) && s.confidence >= (s.changed || this.candidates.some((c) => c.changed && dist(c.pos, s.pos) < SAME) ? WEAK : SEEN));
 
@@ -272,15 +291,14 @@ export class Tracker {
         .filter((c) => !matched.has(c) && dist(c.pos, s.pos) < SAME)
         .sort((a, b) => dist(a.pos, s.pos) - dist(b.pos, s.pos))[0];
       if (near) {
-        const k = 1 / (near.hits + 1);
-        near.pos = [near.pos[0] + (s.pos[0] - near.pos[0]) * k, near.pos[1] + (s.pos[1] - near.pos[1]) * k];
-        near.confidence += (s.confidence - near.confidence) * k;
+        average(near, s);
+        near.confidence += (s.confidence - near.confidence) / (near.hits + 1);
         near.hits++;
         near.frames.add(this.frame);
         near.changed ||= s.changed;
         matched.add(near);
       } else {
-        const c = { pos: s.pos, since: this.frame, frames: new Set([this.frame]), hits: 1, misses: 0, confidence: s.confidence, changed: s.changed };
+        const c = { pos: s.pos, since: this.frame, frames: new Set([this.frame]), hits: 1, misses: 0, confidence: s.confidence, weight: s.confidence ** 2, changed: s.changed };
         this.candidates.push(c);
         matched.add(c);
       }
@@ -293,7 +311,7 @@ export class Tracker {
         ? c.hits >= (c.confidence >= SEEN ? CONFIRM : CONFIRM_WEAK)
         : !this.manual && c.hits >= CONFIRM_UNCHANGED && c.confidence >= EXTRA &&
           this.darts.every((d) => dist(d, c.pos) > (c.confidence >= STRONG ? DUPLICATE : NUDGE));
-    if (!this.candidates.some(believable)) return [];
+    if (!this.candidates.some(believable)) return settled;
 
     // Something landed. Settle everything that appeared with it in one go.
     const landed = this.candidates.filter(believable).sort((a, b) => b.confidence - a.confidence)[0];
@@ -315,10 +333,11 @@ export class Tracker {
         .sort((a, b) => dist(a.pos, d) - dist(b.pos, d))[0];
       if (!moved) return;
       this.darts[i] = moved.pos;
+      this.better[i] = { pos: moved.pos, weight: moved.weight, hits: SETTLED }; // it scores where it landed
       arrivals = arrivals.filter((c) => c !== moved);
     });
 
-    const events: TrackerEvent[] = [];
+    const events = settled;
     arrivals.forEach((c, i) => {
       if (i > 0 && (c.confidence < EXTRA || this.darts.some((d) => dist(d, c.pos) < DUPLICATE))) return;
       // One dart can be placed now here, now there. Two darts show up together.
@@ -326,6 +345,7 @@ export class Tracker {
         dist(d, c.pos) < APART && ![...c.frames].some((n) => this.dartFrames[j].has(n)))) return;
       this.darts.push(c.pos);
       this.dartFrames.push(c.frames);
+      this.better.push({ pos: c.pos, weight: c.weight, hits: c.hits });
       events.push({ type: "dart", pos: c.pos });
     });
     return events;

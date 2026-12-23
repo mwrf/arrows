@@ -18,7 +18,8 @@ All video stays on the phone. Short text reports (what the detector found, speed
 errors, darts scored; no pictures or names) go to the Vercel runtime logs.
 
 **Known limits.** One camera cannot see a tip hidden behind another dart, and a
-dart within a millimetre or two of a wire can be read as its neighbour. A turn
+dart within a millimetre or two of a wire can be read as its neighbour. A steel point
+in a black segment can be invisible, which puts the dart up to 5 mm short. A turn
 where all three darts miss the board is recognised by someone walking up to it.
 
 To investigate a misread, record the board with the phone's camera app and open

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { gammaFor } from "../src/detect";
+import { gainFor } from "../src/detect";
 import { GRID, Scene } from "../src/scene";
 
 const board = (level: number, at?: number) => {
@@ -30,7 +30,15 @@ test("the camera changing exposure does not look like a dart", () => {
   expect(near(board(12), dimmer, 0.8)).toBe(false);
 });
 
-test("only very dark pictures are brightened for the detector", () => {
-  expect(gammaFor(new Float32Array(100).fill(15))).toBeLessThan(1);
-  expect(gammaFor(new Float32Array(100).fill(59))).toBe(1);
+test("dark pictures are brightened for the detector, whatever a small lamp does", () => {
+  const picture = (level: number, lamp = 0) => {
+    const p = new Uint8ClampedArray(4 * 7 * 1000).fill(level);
+    p.fill(255, 0, p.length * lamp);
+    return gainFor(p);
+  };
+  expect(picture(240)).toBe(1);
+  expect(picture(115)).toBeCloseTo(2);
+  expect(picture(115, 0.01)).toBeCloseTo(2);
+  expect(picture(3)).toBe(8);
+  expect(picture(0)).toBe(8);
 });
