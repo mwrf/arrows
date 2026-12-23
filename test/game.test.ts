@@ -85,3 +85,9 @@ test("a rematch swaps who starts", () => {
   expect(make().rematch().turn.player).toBe(1);
   expect(make({ players: ["A"] }).rematch().turn.player).toBe(0);
 });
+
+test("legs are counted from one game to the next", () => {
+  const g = make({ start: 101 });
+  g.add({ segment: 20, multiplier: 3 }); g.add({ segment: 1, multiplier: 1 }); g.add({ segment: 20, multiplier: 2 });
+  expect(g.rematch().wins).toEqual([1, 0]);
+});

@@ -33,7 +33,10 @@ export function callThrow(name: string, left: number, canFinish: boolean, openin
   return [plain(canFinish ? `${name}, you require ${left}` : name)];
 }
 
-export const callWin = (name: string): Call[] => [
+const LEGS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+/** `leg` counts from 1, or is 0 for someone playing alone. */
+export const callWin = (name: string, leg: number): Call[] => [
   { text: "Game shot!", rate: 0.55, pitch: 0.9 },
-  { text: `And the match, ${name}!`, rate: 0.7, pitch: 0.7 },
+  { text: leg ? `And the ${LEGS[leg - 1] ?? "latest"} leg, ${name}!` : `Well done, ${name}!`, rate: 0.7, pitch: 0.7 },
 ];

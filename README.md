@@ -1,17 +1,19 @@
 # Arrows
 
 A phone web app that watches a dartboard and keeps score by itself. 501, 301 and
-101, for one or two players, finishing on a double or on any dart.
+101, for one to four players, finishing on a double or on any dart. Without a stand
+for the phone, darts can be tapped in on a drawn board instead.
 
 ## Using it
 
 1. Stand the phone on something solid, with the whole board filling the picture.
    A little to one side works best. It must not move during play.
-2. Choose a game and tap **Point at the board**. Play starts once the board is found.
+2. Choose a game and tap **Score with the camera**. Play starts once the board is found.
 3. Throw. Each dart is scored and spoken as it lands. Take the darts out and the
    next turn starts.
 
-If a dart is misread, tap it to change it. **Undo** and **End turn** are there too.
+If a dart is misread, tap it, then tap where it landed. **Undo** and **End turn** are
+there too. An unfinished game is kept on the phone, so it can be carried on later.
 All video stays on the phone. Short text reports (what the detector found, speed,
 errors, darts scored; no pictures or names) go to the Vercel runtime logs.
 
@@ -20,7 +22,7 @@ dart within a millimetre or two of a wire can be read as its neighbour. A turn
 where all three darts miss the board is recognised by someone walking up to it.
 
 To investigate a misread, record the board with the phone's camera app and open
-the video with **Use a recorded video instead**.
+the video with **Options**, **Use a recorded video instead of the camera**.
 
 ## Developing
 
@@ -42,7 +44,8 @@ video. It needs Playwright, a build, and the video from `e2e/make_video.py`.
 | `src/tracker.ts` | Decides when a dart has landed and when a turn is over |
 | `src/vision.ts` | Joins those together |
 | `src/game.ts` | X01 rules |
-| `src/main.ts` | Screens |
+| `src/main.ts`, `src/face.ts` | Screens, and the dartboard to tap |
+| `src/saved.ts` | Names, settings and the unfinished game, kept on the phone |
 | `src/log.ts`, `api/log.js` | Text reports to the Vercel logs |
 
 ## The detector

@@ -26,8 +26,8 @@ export interface PlayerState {
 export class Game {
   readonly turns: Turn[];
 
-  constructor(readonly config: GameConfig) {
-    this.turns = [{ player: config.first, darts: [] }];
+  constructor(readonly config: GameConfig, turns?: Turn[], readonly wins: number[] = config.players.map(() => 0)) {
+    this.turns = turns ?? [{ player: config.first, darts: [] }];
   }
 
   get turn(): Turn {
@@ -114,7 +114,9 @@ export class Game {
     this.turn.darts.pop();
   }
 
+  /** The next leg: someone else throws first, and the legs won so far are kept. */
   rematch(): Game {
-    return new Game({ ...this.config, first: (this.config.first + 1) % this.config.players.length });
+    return new Game({ ...this.config, first: (this.config.first + 1) % this.config.players.length },
+      undefined, this.wins.map((w, i) => w + +(i === this.winner)));
   }
 }

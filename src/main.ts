@@ -1,14 +1,16 @@
 import "@fontsource/barlow-condensed/500.css";
 import "@fontsource/barlow-condensed/700.css";
 import "./style.css";
-import { DART_CLASS, DOUBLE_OUTER, label, NUMBERS, scoreAt, type Dart, type Vec } from "./board";
+import { DART_CLASS, DOUBLE_OUTER, label, MISS, scoreAt, type Dart, type Vec } from "./board";
 import { callBust, callThrow, callTotal, callWin } from "./caller";
 import { checkout } from "./checkout";
 import { closeVideo, Detector, openCamera, openRecording } from "./camera";
 import type { Detection } from "./detect";
+import { hit, pictureBoard, touchBoard } from "./face";
 import { Game, type GameConfig } from "./game";
 import { apply } from "./homography";
 import { log } from "./log";
+import { load, save } from "./saved";
 import { song } from "./song";
 import type { TrackerEvent } from "./tracker";
 import { Vision } from "./vision";
@@ -19,9 +21,11 @@ const video = document.querySelector<HTMLVideoElement>("#video")!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const $ = <T extends HTMLElement>(q: string) => app.querySelector<T>(q);
 
-let config: GameConfig = { start: 501, players: ["Player 1", "Player 2"], doubleOut: true, first: 0 };
-let names = ["", ""];
-let playerCount = 2;
+const MOST_PLAYERS = 4;
+const remembered = load();
+let config: GameConfig = { start: remembered.start ?? 501, players: [], doubleOut: remembered.doubleOut ?? true, first: 0 };
+let names = Array.from({ length: MOST_PLAYERS }, (_, i) => remembered.names?.[i] ?? "");
+let playerCount = remembered.count ?? 2;
 let recording: File | null = null;
 
 let game: Game | null = null;
@@ -32,49 +36,87 @@ let run = 0; // increases whenever the camera loop must stop
 let seen: Detection[] = [];
 let loading = 0;
 let editing: number | null = null;
-let multiplier: 1 | 2 | 3 = 1;
+/** Scoring by tapping the board on screen, with no camera. */
+let byHand = false;
+let passing: ReturnType<typeof setTimeout> | undefined;
 let lock: WakeLockSentinel | null = null;
 
 // ---------- start screen ----------
+
+let optionsOpen = false;
+
+/** Starts or carries on a game. Must come straight from a tap, as phones only then allow sound. */
+function play(next: Game, hand: boolean) {
+  song.stop();
+  voice.unlock();
+  song.unlock();
+  game = next;
+  config = next.config;
+  editing = null;
+  byHand = hand;
+  if (hand) startByHand();
+  else void begin();
+}
+
+function startByHand() {
+  stop();
+  byHand = true;
+  log("byHand", { players: game!.config.players.length });
+  void keepAwake();
+  if (game!.outcome !== "open") game!.endTurn();
+  callNext();
+  showPlay();
+}
 
 function showStart(error = "") {
   screen = "start";
   const choice = (name: string, value: string | number, text: string, on: boolean) =>
     `<label><input type="radio" name="${name}" value="${value}" ${on ? "checked" : ""}><span>${text}</span></label>`;
+  const left = load().game;
+  const waiting = left && new Game(left.config, left.turns, left.wins);
   app.innerHTML = `
     <form class="start">
-      <h1>Arrows</h1>
+      <header>${pictureBoard()}<h1>Arrows</h1><p>Point your phone at the dartboard. It keeps score.</p></header>
       ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+      ${waiting ? `<button type="button" class="resume" data-resume><b>Carry on your game</b>
+        <span>${waiting.players().map((p) => `${esc(p.name)} ${p.remaining}`).join(", ")}</span></button>` : ""}
       <fieldset class="games"><legend>Game</legend>
         ${[501, 301, 101].map((n) => choice("game", n, String(n), config.start === n)).join("")}</fieldset>
       <fieldset><legend>Players</legend>
-        ${choice("count", 1, "One", playerCount === 1)}${choice("count", 2, "Two", playerCount === 2)}</fieldset>
-      <div class="names">
-        <input name="p0" maxlength="14" autocomplete="off" aria-label="Player 1 name" placeholder="Player 1" value="${esc(names[0])}">
-        <input name="p1" maxlength="14" autocomplete="off" aria-label="Player 2 name" placeholder="Player 2" value="${esc(names[1])}" ${playerCount === 1 ? "hidden" : ""}>
+        ${[1, 2, 3, 4].map((n) => choice("count", n, String(n), playerCount === n)).join("")}</fieldset>
+      <div class="names">${names.map((n, i) => `
+        <input name="p${i}" maxlength="14" autocomplete="off" enterkeyhint="done" aria-label="Player ${i + 1} name" placeholder="Player ${i + 1}" value="${esc(n)}" ${i < playerCount ? "" : "hidden"}>`).join("")}
       </div>
-      <fieldset><legend>Finish on</legend>
-        ${choice("finish", "double", "A double", config.doubleOut)}${choice("finish", "any", "Any dart", !config.doubleOut)}</fieldset>
-      <button class="primary" type="submit">Point at the board</button>
-      <div class="song"><label class="quiet">${song.name ? `Winner's song: ${esc(song.name)}` : "Choose a song for the winner"}
-        <input type="file" name="song" accept="audio/*" hidden></label>
-        <button type="button" data-song="try">${song.playing ? "Stop" : "Listen"}</button>
-        ${song.name ? `<button type="button" data-song="remove">Remove</button>` : ""}</div>
-      <label class="quiet">${recording ? esc(recording.name) : "Use a recorded video instead"}
-        <input type="file" accept="video/*" hidden></label>
+      <div class="go">
+        <button class="primary" type="submit" value="camera">Score with the camera</button>
+        <button type="submit" value="hand">Score by hand</button>
+      </div>
+      <details ${optionsOpen ? "open" : ""}><summary>Options</summary><div>
+        <fieldset><legend>Finish on</legend>
+          ${choice("finish", "double", "A double", config.doubleOut)}${choice("finish", "any", "Any dart", !config.doubleOut)}</fieldset>
+        <div class="song"><p>Winner's song<b>${song.name ? esc(song.name) : "Built-in tune"}</b></p>
+          <button type="button" data-song="try">${song.playing ? "Stop" : "Listen"}</button>
+          <label class="button">Choose<input type="file" name="song" accept="audio/*" aria-label="Choose a song for the winner"></label>
+          ${song.name ? `<button type="button" data-song="remove">Remove</button>` : ""}</div>
+        <label class="quiet">${recording ? esc(recording.name) : "Use a recorded video instead of the camera"}
+          <input type="file" accept="video/*"></label>
+        <p class="note">The camera picture never leaves your phone.</p>
+      </div></details>
     </form>`;
   const form = $<HTMLFormElement>("form")!;
+  form.querySelector("details")!.ontoggle = (e) => { optionsOpen = (e.target as HTMLDetailsElement).open; };
   const read = () => {
     const d = new FormData(form);
     playerCount = Number(d.get("count"));
-    names = [String(d.get("p0") ?? "").trim(), String(d.get("p1") ?? "").trim()];
+    names = names.map((_, i) => String(d.get(`p${i}`) ?? "").trim());
     config = {
       start: Number(d.get("game")) as GameConfig["start"],
       players: names.slice(0, playerCount).map((n, i) => n || `Player ${i + 1}`),
       doubleOut: d.get("finish") === "double",
       first: 0,
     };
-    form.querySelector<HTMLInputElement>("[name=p1]")!.hidden = playerCount === 1;
+    names.forEach((_, i) => { form.querySelector<HTMLInputElement>(`[name=p${i}]`)!.hidden = i >= playerCount; });
+    save({ start: config.start, doubleOut: config.doubleOut, count: playerCount, names });
   };
   form.onchange = read;
   form.querySelector<HTMLInputElement>("[name=song]")!.onchange = async (e) => {
@@ -101,11 +143,9 @@ function showStart(error = "") {
   form.onsubmit = (e) => {
     e.preventDefault();
     read();
-    song.stop();
-    voice.unlock();
-    song.unlock();
-    void begin();
+    play(new Game(config), ((e as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "hand");
   };
+  if (left && waiting) $("[data-resume]")!.onclick = () => play(waiting, left.byHand);
 }
 
 // ---------- staying up to date ----------
@@ -127,10 +167,8 @@ const MARKERS = ["20", "3", "11", "6", "dart", "9", "15"]; // by detector class
 
 async function begin() {
   const mine = ++run;
-  game = new Game(config);
   vision = new Vision();
   seen = [];
-  editing = null;
   showAim();
   try {
     await (recording ? openRecording(video, recording) : openCamera(video));
@@ -193,6 +231,8 @@ async function begin() {
 
 function stop() {
   run++;
+  clearTimeout(passing);
+  passing = undefined;
   closeVideo(video);
   void lock?.release();
   lock = null;
@@ -233,6 +273,14 @@ function draw() {
     pen.lineWidth = px / 130;
     pen.strokeStyle = vision.status === "blocked" ? "#e9dcc066" : "#e9dcc0";
     pen.stroke();
+  } else if (screen === "aim") {
+    pen.beginPath();
+    pen.arc(px / 2, px / 2, px * 0.42, 0, 7);
+    pen.setLineDash([px / 40, px / 40]);
+    pen.lineWidth = px / 130;
+    pen.strokeStyle = "#e9dcc0aa";
+    pen.stroke();
+    pen.setLineDash([]);
   }
   for (const d of seen) {
     if (d.confidence < 0.3) continue;
@@ -246,7 +294,7 @@ function draw() {
 
 // ---------- aim screen ----------
 
-const AIM_HELP = "Stand the phone so the whole board fills the picture. A little to one side is best, out of the way of your throw. It must not move during play.";
+const AIM_HELP = "Stand the phone on something steady, a little to one side, with the whole board inside the circle.";
 const SLOW_HELP = "Still looking. Move the phone closer or more square to the board, keep all the numbers in the picture, and check nothing bright is glaring behind it.";
 const SLOW_SEARCH = 12_000;
 let lookingSince = 0;
@@ -259,7 +307,7 @@ function showAim() {
       <canvas aria-label="Camera view"></canvas>
       <div><h2 role="status"></h2>
         <p></p>
-        <button data-do="quit">Back</button></div>
+        <div class="row"><button data-do="quit">Back</button><button data-do="hand">Score by hand</button></div></div>
     </section>`;
   updateAim();
 }
@@ -268,7 +316,7 @@ function updateAim() {
   const h = screen === "aim" && $("h2");
   if (!h) return;
   const text =
-    loading < 1 ? `Loading the dart detector ${Math.round(loading * 100)}%`
+    loading < 1 ? `Getting ready, ${Math.round(loading * 100)}%`
     : vision.status === "searching" ? "Looking for the board"
     : "Board found, hold still";
   if (h.textContent !== text) h.textContent = text;
@@ -285,11 +333,14 @@ function updateAim() {
 
 function statusText(): string {
   if (!game) return "";
-  if (vision.status === "searching" || vision.status === "measuring") return "The phone moved. Finding the board again";
+  const name = game.config.players[game.turn.player];
+  if (byHand) return game.outcome === "bust" ? "Bust" : editing !== null ? `Tap where dart ${editing + 1} landed`
+    : `${name} to throw`;
+  if (vision.status === "searching" || vision.status === "measuring") return "The phone moved. Finding the board";
   if (vision.tracker.waitingForClear)
-    return game.outcome === "bust" ? "Bust. Take out the darts" : game.outcome === "done" ? "Take out the darts" : "Waiting for a clear board";
-  if (vision.status === "blocked") return "Board is covered";
-  return `${game.config.players[game.turn.player]} to throw`;
+    return game.outcome === "bust" ? "Bust. Take out the darts" : game.outcome === "done" ? "Take out the darts" : "Take out any darts to start";
+  if (vision.status === "blocked") return "Something is in front of the board";
+  return `${name} to throw`;
 }
 
 function updateStatus() {
@@ -310,57 +361,63 @@ function showPlay() {
   const players = g.players();
   const won = g.winner !== null;
   if (!won) song.stop();
+  const held = document.activeElement instanceof Element && app.contains(document.activeElement)
+    ? ["data-hit", "data-do", "data-dart"].map((a) => [a, document.activeElement!.getAttribute(a)]).find(([, v]) => v) : null;
+  const legs = players.length > 1 && g.wins.some(Boolean);
+  const hint = byHand && g.outcome === "open" ? checkout(players[g.turn.player].remaining, 3 - g.turn.darts.length, g.config.doubleOut) : null;
+  save({ game: won || (g.turns.length === 1 && !g.turn.darts.length && !legs) ? null : { config: g.config, turns: g.turns, wins: g.wins, byHand } });
   app.innerHTML = `
-    <section class="play ${players.length === 1 ? "solo" : ""}">
+    <section class="play n${players.length} ${byHand ? "hand" : ""}">
       <div class="scores">
         ${players.map((p, i) => `
           <article class="${i === g.turn.player ? "active" : ""}">
-            <h2>${esc(p.name)}</h2>
+            <h2>${esc(p.name)}${legs ? `<b aria-label="${g.wins[i]} ${g.wins[i] === 1 ? "leg" : "legs"} won">${g.wins[i]}</b>` : ""}</h2>
             <strong>${p.remaining}</strong>
-            ${outRoute(g, i, p.remaining)}
-            <p>${p.thrown} ${p.thrown === 1 ? "dart" : "darts"}, average ${p.average.toFixed(1)}</p>
+            ${byHand ? "" : outRoute(g, i, p.remaining)}
+            ${p.thrown ? `<p>Average ${p.average.toFixed(1)}</p>` : ""}
           </article>`).join("")}
       </div>
       <div class="turn">
         <ol>${[0, 1, 2].map((i) => {
-          const d = g.turn.darts[i];
-          const usable = d || (i === g.turn.darts.length && g.outcome === "open");
-          return `<li><button data-dart="${i}" ${usable ? "" : "disabled"} aria-label="Dart ${i + 1}: ${d ? label(d) : "not thrown"}. Tap to change">${d ? label(d) : ""}</button></li>`;
+          const d = g.turn.darts[i], next = hint?.[i - g.turn.darts.length];
+          const usable = d || (!byHand && i === g.turn.darts.length && g.outcome === "open");
+          return `<li><button data-dart="${i}" ${usable ? "" : "disabled"} ${editing === i ? `aria-pressed="true"` : ""} aria-label="Dart ${i + 1}: ${d ? `${label(d)}. Tap to change` : next ? `aim for ${label(next)}` : "not thrown"}">${d ? label(d) : next ? `<i>${label(next)}</i>` : ""}</button></li>`;
         }).join("")}</ol>
         <output>${g.outcome === "bust" ? "Bust" : g.turnTotal}</output>
       </div>
       <p class="status" role="status">${esc(statusText())}</p>
-      <canvas aria-label="Camera view"></canvas>
+      ${byHand ? touchBoard(editing !== null ? [g.turn.darts[editing]] : g.turn.darts) : `<canvas aria-label="Camera view"></canvas>`}
       <nav>
+        ${byHand ? `<button data-hit="0x1">Miss</button>` : ""}
         <button data-do="undo">Undo</button>
-        <button data-do="next">End turn</button>
+        ${byHand ? "" : `<button data-do="next">End turn</button>`}
         <button data-do="mute" aria-pressed="${voice.muted}">${voice.muted ? "Sound on" : "Mute"}</button>
-        <button data-do="quit">Quit</button>
+        <button data-do="quit">Leave</button>
       </nav>
-      ${won ? winDialog(g) : editing !== null ? picker() : ""}
+      ${won ? winDialog(g) : editing !== null && !byHand ? picker(g) : ""}
     </section>`;
+  if (held) $(`[${held[0]}="${held[1]}"]`)?.focus();
 }
 
 function winDialog(g: Game): string {
-  const p = g.players()[g.winner!];
+  const all = g.players(), p = all[g.winner!];
+  const legs = g.wins.map((w, i) => w + +(i === g.winner));
   return `<div class="sheet"><div role="dialog" aria-label="Game over">
-    <h2>${esc(p.name)} ${g.config.players.length === 1 ? "finished" : "wins"}</h2>
+    <h2>${esc(p.name)} ${all.length === 1 ? "finished" : "wins"}</h2>
     <p>${g.config.start} in ${p.thrown} darts, average ${p.average.toFixed(1)}</p>
-    <button class="primary" data-do="rematch">Play again</button>
-    <button data-do="hush">Stop the music</button>
-    <button data-do="undo">Undo last dart</button>
-    <button data-do="quit">New game</button></div></div>`;
+    ${legs.reduce((a, b) => a + b) > 1 && all.length > 1 ? `<table><caption>Legs won</caption>${all.map((q, i) => `<tr><th scope="row">${esc(q.name)}</th><td>${legs[i]}</td></tr>`).join("")}</table>` : ""}
+    <button class="primary" data-do="rematch">${all.length === 1 ? "Play again" : "Next leg"}</button>
+    <div class="row"><button data-do="undo">Undo last dart</button>
+    <button data-do="quit">New game</button></div></div></div>`;
 }
 
-function picker(): string {
-  const numbers = [...NUMBERS].sort((a, b) => a - b);
-  return `<div class="sheet"><div role="dialog" aria-label="Change dart ${editing! + 1}">
-    <h2>Dart ${editing! + 1}</h2>
-    <div class="multipliers">${(["Single", "Double", "Treble"] as const).map((t, i) =>
-      `<button data-multiplier="${i + 1}" aria-pressed="${multiplier === i + 1}">${t}</button>`).join("")}</div>
-    <div class="numbers">${numbers.map((n) => `<button data-set="${n}">${n}</button>`).join("")}
-      <button data-set="25">25</button><button data-set="50">Bull</button><button data-set="0">Miss</button></div>
-    <div class="row">${game!.turn.darts[editing!] ? `<button data-do="remove">Not a dart</button>` : ""}
+function picker(g: Game): string {
+  const dart = g.turn.darts[editing!];
+  return `<div class="sheet"><div role="dialog" class="picker" aria-label="Change dart ${editing! + 1}">
+    <h2>Where did dart ${editing! + 1} land?</h2>
+    ${touchBoard(dart ? [dart] : [])}
+    <div class="row"><button data-hit="0x1">Miss</button>
+      ${dart ? `<button data-do="remove">Not a dart</button>` : ""}
       <button data-do="cancel">Cancel</button></div></div></div>`;
 }
 
@@ -373,15 +430,54 @@ function change(edit: () => void) {
   if (after !== "open") {
     vision.tracker.finishTurn();
     if (after === "win" && before !== "win") celebrate();
+    else if (byHand && before === "open") callResult();
   } else if (before !== "open" && turn === game!.turn) vision.tracker.resumeTurn();
   editing = null;
+  clearTimeout(passing);
+  passing = byHand && after !== "open" && after !== "win" ? setTimeout(passThrow, PASS_AFTER) : undefined;
   showPlay();
+}
+
+const PASS_AFTER = 1800; // ms: long enough to see the total, or to undo
+
+/** By hand there is no board to clear, so the next player is up a moment after the last dart. */
+function passThrow() {
+  clearTimeout(passing);
+  passing = undefined;
+  game!.endTurn();
+  editing = null;
+  callNext();
+  showPlay();
+}
+
+/** A tap on the drawn board, or on Miss. */
+function place(dart: Dart) {
+  if (byHand && passing !== undefined && editing === null) passThrow();
+  const g = game!, i = editing ?? g.turn.darts.length;
+  change(() => {
+    if (g.turn.darts[i]) {
+      log("corrected", { from: label(g.turn.darts[i]), to: label(dart) });
+      g.correct(i, dart);
+    } else if (g.add(dart)) vision.tracker.dartAddedByHand();
+  });
+}
+
+function callResult() {
+  const g = game!;
+  voice.call(g.outcome === "bust" ? callBust() : callTotal(g.turnTotal));
+}
+
+function callNext() {
+  const g = game!, p = g.players()[g.turn.player];
+  if (g.turn.darts.length) return;
+  voice.call(callThrow(p.name, p.remaining, !!checkout(p.remaining, 3, g.config.doubleOut), g.turns.length === 1));
 }
 
 /** The call, then the winner's song until someone moves on. */
 function celebrate() {
   song.cue();
-  voice.call(callWin(game!.config.players[game!.turn.player]), song.playIfCued);
+  const g = game!, many = g.config.players.length > 1;
+  voice.call(callWin(g.config.players[g.turn.player], many ? g.wins.reduce((a, b) => a + b, 1) : 0), song.playIfCued);
 }
 
 function onEvent(e: TrackerEvent) {
@@ -393,7 +489,7 @@ function onEvent(e: TrackerEvent) {
     if (g.outcome !== "open") {
       vision.tracker.finishTurn();
       if (g.outcome === "win") celebrate();
-      else voice.call(g.outcome === "bust" ? callBust() : callTotal(g.turnTotal));
+      else callResult();
     }
   } else if (e.type === "collected") {
     log("collected", { darts: g.turn.darts.map(label), ...vision.tracker.lastTurn });
@@ -406,50 +502,48 @@ function onEvent(e: TrackerEvent) {
       g.endTurn();
       editing = null;
     }
-    if (g.turn.darts.length === 0) {
-      const p = g.players()[g.turn.player];
-      voice.call(callThrow(p.name, p.remaining, !!checkout(p.remaining, 3, g.config.doubleOut), g.turns.length === 1));
-    }
+    callNext();
   }
   if (screen === "play") showPlay();
 }
 
 app.onclick = (event) => {
-  const b = (event.target as HTMLElement).closest("button");
+  const b = (event.target as Element).closest<HTMLElement | SVGElement>("button, [data-hit]");
   if (!b || !game) return;
   const g = game;
   if (b.dataset.dart) {
-    editing = Number(b.dataset.dart);
-    multiplier = g.turn.darts[editing]?.multiplier ?? 1;
+    const i = Number(b.dataset.dart);
+    editing = editing === i ? null : i;
+    if (byHand) { // hold the throw while a dart is being changed
+      clearTimeout(passing);
+      passing = editing === null && g.outcome !== "open" ? setTimeout(passThrow, PASS_AFTER) : undefined;
+    }
     return showPlay();
   }
-  if (b.dataset.multiplier) {
-    multiplier = Number(b.dataset.multiplier) as 1 | 2 | 3;
-    return showPlay();
-  }
-  if (b.dataset.set) {
-    const n = Number(b.dataset.set), i = editing!;
-    const dart: Dart = n === 50 ? { segment: 25, multiplier: 2 } : { segment: n, multiplier: n === 0 || n === 25 ? 1 : multiplier };
-    return change(() => {
-      if (g.turn.darts[i]) {
-        log("corrected", { from: label(g.turn.darts[i]), to: label(dart) });
-        g.correct(i, dart);
-      } else if (g.add(dart)) vision.tracker.dartAddedByHand();
-    });
-  }
+  if (b.dataset.hit) return place(b.dataset.hit === "0x1" ? { ...MISS } : hit(b.dataset.hit));
   switch (b.dataset.do) {
     case "undo": return change(() => g.undo());
     case "remove": return change(() => g.correct(editing!, null));
-    case "hush": return song.stop();
+    case "hand": return startByHand();
     case "cancel": editing = null; return showPlay();
     case "next":
       g.endTurn();
       vision.tracker.finishTurn(vision.tracker.hasDarts);
       return showPlay();
     case "mute": voice.toggle(); song.stop(); return showPlay();
-    case "rematch": game = g.rematch(); return showPlay();
+    case "rematch":
+      game = g.rematch();
+      if (byHand) callNext();
+      return showPlay();
     case "quit": stop(); song.stop(); game = null; showStart(); return void update();
   }
+};
+
+app.onkeydown = (event) => {
+  const part = (event.target as Element).closest<SVGElement>("svg [data-hit]");
+  if (!part || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  part.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 };
 
 declare global {

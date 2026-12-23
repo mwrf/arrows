@@ -1,7 +1,8 @@
 import type { Call } from "./caller";
 import { log } from "./log";
+import { load, save } from "./saved";
 
-let muted = false;
+let muted = !!load().muted;
 let logged = false;
 
 // Deep British voices, as named by Android, Chrome, Apple and Windows.
@@ -22,6 +23,7 @@ export const voice = {
   get muted() { return muted; },
   toggle() {
     muted = !muted;
+    save({ muted });
     if (muted) speechSynthesis?.cancel();
   },
   /** iOS only allows speech after it has been used once from a tap. */
